@@ -7,6 +7,7 @@ import lexicon.object.MediaFile;
 import lexicon.object.StreamingMultipartFile;
 import lexicon.object.UploadChunk;
 import lexicon.config.StorageProperties;
+import lexicon.service.DriveWakeRetry;
 import lexicon.service.OptimizedFileStorageService;
 import lexicon.service.UploadProgressService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -53,6 +54,12 @@ public class ChunkedUploadService {
     
     // In-memory storage for upload sessions (could be moved to database for persistence)
     private final Map<String, ChunkedUpload> activeUploads = new ConcurrentHashMap<>();
+
+    /**
+     * The temp folder is on the 20 TB drive, which fails the first write after it has been
+     * asleep; see {@link DriveWakeRetry}. Package-private so tests can skip the pause.
+     */
+    DriveWakeRetry driveRetry = new DriveWakeRetry(DriveWakeRetry.DEFAULT_PAUSE_MS);
     
     public ChunkedUploadService() {
         // Create temp directory if it doesn't exist
@@ -141,7 +148,8 @@ public class ChunkedUploadService {
         
         // Create directory for this upload's chunks
         try {
-            Files.createDirectories(Paths.get(storageProperties.getTempChunksPath(), uploadId));
+            Path chunkDir = Paths.get(storageProperties.getTempChunksPath(), uploadId);
+            driveRetry.run("Creating the chunk folder for " + filename, () -> Files.createDirectories(chunkDir));
         } catch (IOException e) {
             throw new RuntimeException("Failed to create chunk directory for upload: " + e.getMessage());
         }
@@ -191,7 +199,8 @@ public class ChunkedUploadService {
             
             // Save chunk to temporary file
             Path chunkPath = Paths.get(storageProperties.getTempChunksPath(), uploadId, "chunk_" + chunkNumber);
-            Files.write(chunkPath, chunkData);
+            driveRetry.run("Saving chunk " + chunkNumber + " of " + upload.getOriginalFilename(),
+                    () -> Files.write(chunkPath, chunkData));
             
             // Update upload progress
             upload.addUploadedChunk(chunkNumber);
@@ -255,25 +264,29 @@ public class ChunkedUploadService {
         // Create temporary file for assembly
         Path tempFile = Paths.get(storageProperties.getTempChunksPath(), uploadId + "_assembled");
         
-        try (FileOutputStream fos = new FileOutputStream(tempFile.toFile())) {
-            // Write chunks in order using streaming to avoid memory issues
-            for (int i = 0; i < upload.getTotalChunks(); i++) {
-                Path chunkPath = Paths.get(storageProperties.getTempChunksPath(), uploadId, "chunk_" + i);
-                
-                if (!Files.exists(chunkPath)) {
-                    throw new IllegalStateException("Missing chunk " + i + " during assembly");
-                }
-                
-                // Stream chunk data directly to avoid loading entire chunk into memory
-                try (FileInputStream fis = new FileInputStream(chunkPath.toFile())) {
-                    byte[] buffer = new byte[8192]; // 8KB buffer
-                    int bytesRead;
-                    while ((bytesRead = fis.read(buffer)) != -1) {
-                        fos.write(buffer, 0, bytesRead);
+        // A second try starts the file again from the beginning.
+        driveRetry.run("Assembling " + upload.getOriginalFilename(), () -> {
+            try (FileOutputStream fos = new FileOutputStream(tempFile.toFile())) {
+                // Write chunks in order using streaming to avoid memory issues
+                for (int i = 0; i < upload.getTotalChunks(); i++) {
+                    Path chunkPath = Paths.get(storageProperties.getTempChunksPath(), uploadId, "chunk_" + i);
+
+                    if (!Files.exists(chunkPath)) {
+                        throw new IllegalStateException("Missing chunk " + i + " during assembly");
+                    }
+
+                    // Stream chunk data directly to avoid loading entire chunk into memory
+                    try (FileInputStream fis = new FileInputStream(chunkPath.toFile())) {
+                        byte[] buffer = new byte[8192]; // 8KB buffer
+                        int bytesRead;
+                        while ((bytesRead = fis.read(buffer)) != -1) {
+                            fos.write(buffer, 0, bytesRead);
+                        }
                     }
                 }
             }
-        }
+            return null;
+        });
         
         // Verify file size
         long assembledSize = Files.size(tempFile);

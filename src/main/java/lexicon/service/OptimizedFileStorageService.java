@@ -27,6 +27,9 @@ public class OptimizedFileStorageService {
     @Autowired
     private WslDiskUsageService wslDiskUsageService;
 
+    /** Retries a write that a sleeping drive cut short. Package-private so tests can skip the pause. */
+    DriveWakeRetry driveRetry = new DriveWakeRetry(DriveWakeRetry.DEFAULT_PAUSE_MS);
+
     // ── Media drives ─────────────────────────────────────────────────────────────────
     //
     // Volume 1 is lexicon.storage.base-path. Every path written before there was a second
@@ -265,83 +268,106 @@ public class OptimizedFileStorageService {
      * Store file on file system with optimized organization
      */
     private String storeOnFileSystem(MultipartFile file, MediaFile mediaFile, long fileSize, String mediaType) throws IOException {
-        // The drive with the most free space, then the folder for this type on it
-        Volume volume = volumeForNewFile();
-        Path storageDir = mediaDir(volume, mediaType, fileSize);
-        Files.createDirectories(storageDir);
-
-        // Generate unique filename with timestamp and original extension
-        String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"));
-        String uniqueId = UUID.randomUUID().toString().substring(0, 8);
+        // Named after the title, with the uploaded file's extension
         String extension = getFileExtension(file.getOriginalFilename());
-        String filename = String.format("%s_%s_%s%s", 
-            timestamp, 
-            uniqueId, 
-            sanitizeFilename(mediaFile.getTitle()), 
-            extension
-        );
-        
-        Path filePath = storageDir.resolve(filename);
-        
-        // Store file with streaming for large files
-        if (fileSize > storageProperties.getLargeFileThreshold()) {
-            storeFileStreaming(file, filePath);
-        } else {
-            Files.copy(file.getInputStream(), filePath, StandardCopyOption.REPLACE_EXISTING);
-        }
-        
-        // Return the path for the database: relative, with "vN:" when not on volume 1
-        return toStoredPath(volume, filePath);
+        return writeNewMediaFile(mediaType, fileSize, sanitizeFilename(mediaFile.getTitle()), extension,
+                target -> {
+                    // Store file with streaming for large files
+                    try (InputStream in = file.getInputStream()) {
+                        if (fileSize > storageProperties.getLargeFileThreshold()) {
+                            copyStream(in, target);
+                        } else {
+                            Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+                        }
+                    }
+                });
     }
-    
-    /**
-     * Store file from InputStream (for async downloads)
-     */
-    public String storeFileFromStream(InputStream inputStream, String originalFilename, 
-                                      long fileSize, lexicon.object.MediaType mediaType) throws IOException {
-        // The drive with the most free space, then the folder for this type on it
-        Volume volume = volumeForNewFile();
-        Path storageDir = mediaDir(volume, mediaType.name(), fileSize);
-        Files.createDirectories(storageDir);
 
-        // Generate unique filename
-String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"));
-        String uniqueId = UUID.randomUUID().toString().substring(0, 8);
+    /**
+     * Copy a finished file (a yt-dlp download, an import) into the media library. The source
+     * is opened again for each try, so a write that a sleeping drive cut short can be redone.
+     *
+     * @return the path for the database
+     */
+    public String storeFileFromPath(Path source, String originalFilename, MediaType mediaType) throws IOException {
+        long fileSize = Files.size(source);
         String extension = getFileExtension(originalFilename);
         String cleanName = sanitizeFilename(originalFilename.replace(extension, ""));
-        String filename = String.format("%s_%s_%s%s", timestamp, uniqueId, cleanName, extension);
-        
-        Path filePath = storageDir.resolve(filename);
-        
-        // Stream directly to file
-        try (BufferedInputStream bufferedInput = new BufferedInputStream(inputStream);
-             FileOutputStream outputStream = new FileOutputStream(filePath.toFile());
-             BufferedOutputStream bufferedOutput = new BufferedOutputStream(outputStream)) {
-            
-            byte[] buffer = new byte[storageProperties.getStreamingBufferSize()];
-            int bytesRead;
-            
-            while ((bytesRead = bufferedInput.read(buffer)) != -1) {
-                bufferedOutput.write(buffer, 0, bytesRead);
+        return writeNewMediaFile(mediaType.name(), fileSize, cleanName, extension, target -> {
+            try (InputStream in = Files.newInputStream(source)) {
+                copyStream(in, target);
+            }
+        });
+    }
+
+    /** Writes a new file's bytes to the given path. */
+    @FunctionalInterface
+    interface MediaWriter {
+        void write(Path target) throws IOException;
+    }
+
+    /**
+     * Writes a new media file to the drive with the most free space. A failed write is
+     * deleted and tried once more after a pause, because the 20 TB drive fails the first
+     * write after it has been asleep (see {@link DriveWakeRetry}). If the drive still fails,
+     * the file goes to each other mounted drive in turn.
+     *
+     * @return the path for the database: relative, with "vN:" when not on volume 1
+     */
+    private String writeNewMediaFile(String mediaType, long fileSize, String cleanName, String extension,
+                                     MediaWriter writer) throws IOException {
+        Volume first = volumeForNewFile();
+        List<Volume> order = new ArrayList<>();
+        order.add(first);
+        for (Volume v : volumes()) {
+            if (v.id() != first.id()) order.add(v);
+        }
+
+        IOException failure = null;
+        for (Volume volume : order) {
+            try {
+                return driveRetry.run("Saving " + cleanName + extension + " to " + volume.root(), () -> {
+                    Path storageDir = mediaDir(volume, mediaType, fileSize);
+                    Files.createDirectories(storageDir);
+
+                    // Generate unique filename with timestamp and original extension
+                    String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"));
+                    String uniqueId = UUID.randomUUID().toString().substring(0, 8);
+                    Path filePath = storageDir.resolve(String.format("%s_%s_%s%s", timestamp, uniqueId, cleanName, extension));
+                    try {
+                        writer.write(filePath);
+                    } catch (IOException e) {
+                        // Nothing in the database points at it, so a half-written file would be
+                        // left on the drive for good.
+                        deletePartialFile(filePath);
+                        throw e;
+                    }
+                    return toStoredPath(volume, filePath);
+                });
+            } catch (IOException e) {
+                if (failure == null) failure = e; else failure.addSuppressed(e);
+                System.err.println("Could not save " + cleanName + extension + " to " + volume.root() + ": " + e.getMessage());
             }
         }
-        
-        // Return the path for the database
-        return toStoredPath(volume, filePath);
+        throw failure;
     }
-    
-    /**
-     * Store large file using streaming to avoid memory issues
-     */
-    private void storeFileStreaming(MultipartFile file, Path filePath) throws IOException {
-        try (InputStream inputStream = file.getInputStream();
-             FileOutputStream outputStream = new FileOutputStream(filePath.toFile());
-             BufferedInputStream bufferedInput = new BufferedInputStream(inputStream);
+
+    private static void deletePartialFile(Path file) {
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException e) {
+            System.err.println("Could not delete the partly written file " + file + ": " + e.getMessage());
+        }
+    }
+
+    private void copyStream(InputStream in, Path target) throws IOException {
+        try (BufferedInputStream bufferedInput = new BufferedInputStream(in);
+             FileOutputStream outputStream = new FileOutputStream(target.toFile());
              BufferedOutputStream bufferedOutput = new BufferedOutputStream(outputStream)) {
-            
+
             byte[] buffer = new byte[storageProperties.getStreamingBufferSize()];
             int bytesRead;
-            
+
             while ((bytesRead = bufferedInput.read(buffer)) != -1) {
                 bufferedOutput.write(buffer, 0, bytesRead);
             }
@@ -411,27 +437,31 @@ String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyM
      */
     public LinkResult linkFileIntoStorage(Path source, String originalFilename, long fileSize,
                                           MediaType mediaType) throws IOException {
-        // The drive the torrent downloaded to: a hard link cannot cross drives.
+        // The drive the torrent downloaded to: a hard link cannot cross drives, so a failure
+        // is retried there rather than on another drive.
         Volume volume = volumeContaining(source).orElseGet(this::volumeForNewFile);
-        Path storageDir = mediaDir(volume, mediaType.name(), fileSize);
-        Files.createDirectories(storageDir);
+        return driveRetry.run("Importing " + originalFilename + " on " + volume.root(), () -> {
+            Path storageDir = mediaDir(volume, mediaType.name(), fileSize);
+            Files.createDirectories(storageDir);
 
-        // Same naming as storeFileFromStream, so torrent imports are indistinguishable from
-        // uploads once they are in the library.
-        String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"));
-        String uniqueId = UUID.randomUUID().toString().substring(0, 8);
-        String extension = getFileExtension(originalFilename);
-        String cleanName = sanitizeFilename(originalFilename.replace(extension, ""));
-        Path target = storageDir.resolve(String.format("%s_%s_%s%s", timestamp, uniqueId, cleanName, extension));
+            // Same naming as storeFileFromPath, so torrent imports are indistinguishable from
+            // uploads once they are in the library.
+            String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"));
+            String uniqueId = UUID.randomUUID().toString().substring(0, 8);
+            String extension = getFileExtension(originalFilename);
+            String cleanName = sanitizeFilename(originalFilename.replace(extension, ""));
+            Path target = storageDir.resolve(String.format("%s_%s_%s%s", timestamp, uniqueId, cleanName, extension));
 
-        boolean linked = wslHardLink(source, target);
-        if (!linked) {
-            // A move keeps the import working; the torrent will then be reported as missing
-            // files by qBittorrent, which the caller surfaces rather than hiding.
-            Files.move(source, target);
-        }
+            boolean linked = wslHardLink(source, target);
+            if (!linked) {
+                // A move keeps the import working; the torrent will then be reported as missing
+                // files by qBittorrent, which the caller surfaces rather than hiding. A rename
+                // either happens or not, so a failed one leaves the source where it was.
+                Files.move(source, target);
+            }
 
-        return new LinkResult(toStoredPath(volume, target), linked);
+            return new LinkResult(toStoredPath(volume, target), linked);
+        });
     }
 
     /** Where an imported file landed, and whether the torrent can still seed it. */

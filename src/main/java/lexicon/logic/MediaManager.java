@@ -194,12 +194,10 @@ public class MediaManager implements MediaManagerService {
             // Store file on filesystem using OptimizedFileStorageService
             String storedFilePath = null;
             if (fileStorageService != null) {
-                try (java.io.FileInputStream fis = new java.io.FileInputStream(downloadedFile)) {
-                    storedFilePath = fileStorageService.storeFileFromStream(
-                        fis, downloadedFile.getName(), downloadedFile.length(), type);
-                    if (storedFilePath != null) {
-                        mediaFile.setFilePath(storedFilePath);
-                    }
+                storedFilePath = fileStorageService.storeFileFromPath(
+                    downloadedFile.toPath(), downloadedFile.getName(), type);
+                if (storedFilePath != null) {
+                    mediaFile.setFilePath(storedFilePath);
                 }
             }
             
@@ -657,13 +655,9 @@ public class MediaManager implements MediaManagerService {
             // Store file on 500GB volume using OptimizedFileStorageService
             String storedFilePath = null;
             if (fileStorageService != null) {
-                // Create a wrapper to work with the storage service
-                try (java.io.FileInputStream fis = new java.io.FileInputStream(file)) {
-                    storedFilePath = fileStorageService.storeFileFromStream(
-                        fis, file.getName(), file.length(), type);
-                    if (storedFilePath != null) {
-                        mediaFile.setFilePath(storedFilePath);
-                    }
+                storedFilePath = fileStorageService.storeFileFromPath(file.toPath(), file.getName(), type);
+                if (storedFilePath != null) {
+                    mediaFile.setFilePath(storedFilePath);
                 }
             }
             

@@ -533,6 +533,128 @@ class OptimizedFileStorageServiceTest {
         assertEquals(onDrive2, chat.getFileForServing(5L).getPath());
     }
 
+    // ── A drive that was asleep ──────────────────────────────────────────────────────
+
+    /** An upload whose first read fails partway, as a write cut off by a sleeping drive does. */
+    private static MockMultipartFile failsOnFirstRead(String name, byte[] content, int[] opened) {
+        return new MockMultipartFile("file", name, "audio/mpeg", content) {
+            @Override
+            public InputStream getInputStream() throws IOException {
+                if (opened[0]++ == 0) {
+                    return new InputStream() {
+                        @Override
+                        public int read() throws IOException {
+                            throw new IOException("The I/O operation has been aborted");
+                        }
+                    };
+                }
+                return super.getInputStream();
+            }
+        };
+    }
+
+    private static java.util.List<Path> filesUnder(Path root) throws IOException {
+        if (!Files.exists(root)) return java.util.List.of();
+        try (var walk = Files.walk(root)) {
+            return walk.filter(Files::isRegularFile)
+                    .filter(f -> !f.getFileName().toString().equals(OptimizedFileStorageService.VOLUME_MARKER))
+                    .toList();
+        }
+    }
+
+    @Test
+    void aWriteCutShortIsDeletedAndTriedAgainOnTheSameDrive() throws Exception {
+        OptimizedFileStorageService service = twoDrives(tempDir.resolve("d1"), tempDir.resolve("d2"), 100, 1_000_000);
+        service.driveRetry = new DriveWakeRetry(0);
+        int[] opened = {0};
+
+        String stored = service.storeFile(failsOnFirstRead("s.mp3", new byte[]{5, 6, 7}, opened), songRow("s"));
+
+        assertEquals(2, opened[0], "read once, failed, read again");
+        assertTrue(stored.startsWith("v2:"), "still on the freer drive: " + stored);
+        java.util.List<Path> saved = filesUnder(tempDir.resolve("d2"));
+        assertEquals(1, saved.size(), "the cut-short file was deleted: " + saved);
+        assertArrayEquals(new byte[]{5, 6, 7}, Files.readAllBytes(saved.get(0)));
+        assertTrue(filesUnder(tempDir.resolve("d1")).isEmpty());
+    }
+
+    @Test
+    void aDriveThatKeepsFailingSendsTheFileToTheOtherDrive() throws Exception {
+        Path drive2 = tempDir.resolve("d2");
+        OptimizedFileStorageService service = twoDrives(tempDir.resolve("d1"), drive2, 100, 1_000_000);
+        service.driveRetry = new DriveWakeRetry(0);
+        // A file where the music folder should be: every write on drive 2 fails.
+        Files.write(drive2.resolve("music"), new byte[]{0});
+
+        String stored = service.storeFile(song("t.mp3"), songRow("t"));
+
+        assertFalse(stored.startsWith("v2:"), "fell back to volume 1: " + stored);
+        assertTrue(Files.exists(tempDir.resolve("d1").resolve(stored)));
+        assertTrue(service.fileExists(stored));
+    }
+
+    @Test
+    void whenEveryDriveFailsTheErrorComesBackAndNothingIsLeft() throws Exception {
+        Path drive1 = tempDir.resolve("d1");
+        Path drive2 = tempDir.resolve("d2");
+        OptimizedFileStorageService service = twoDrives(drive1, drive2, 100, 1_000_000);
+        service.driveRetry = new DriveWakeRetry(0);
+        int[] opened = {0};
+        MockMultipartFile neverReads = new MockMultipartFile("file", "u.mp3", "audio/mpeg", new byte[]{1}) {
+            @Override
+            public InputStream getInputStream() throws IOException {
+                opened[0]++;
+                throw new IOException("The I/O operation has been aborted");
+            }
+        };
+
+        assertThrows(IOException.class, () -> service.storeFile(neverReads, songRow("u")));
+
+        assertEquals(4, opened[0], "two tries on each drive");
+        assertTrue(filesUnder(drive1).isEmpty());
+        assertTrue(filesUnder(drive2).isEmpty());
+    }
+
+    @Test
+    void aDownloadedFileIsCopiedIntoTheLibraryFromItsPath() throws Exception {
+        OptimizedFileStorageService service = twoDrives(tempDir.resolve("d1"), tempDir.resolve("d2"), 100, 1_000_000);
+        Path download = tempDir.resolve("download_123.mp3");
+        Files.write(download, new byte[]{4, 3, 2, 1});
+
+        String stored = service.storeFileFromPath(download, download.getFileName().toString(), MediaType.MUSIC);
+
+        assertTrue(stored.startsWith("v2:") && stored.endsWith("download_123.mp3"), stored);
+        assertEquals(4, service.getFileSize(stored));
+        assertTrue(Files.exists(download), "the source is left for the caller to clean up");
+    }
+
+    @Test
+    void theRetryRunsTwiceAtMostAndPassesTheSecondFailureOn() {
+        DriveWakeRetry retry = new DriveWakeRetry(0);
+        int[] runs = {0};
+
+        IOException thrown = assertThrows(IOException.class, () -> retry.run("test", () -> {
+            throw new IOException("failure " + ++runs[0]);
+        }));
+
+        assertEquals(2, runs[0]);
+        assertEquals("failure 2", thrown.getMessage());
+    }
+
+    @Test
+    void theRetryReturnsTheSecondTrysResult() throws IOException {
+        DriveWakeRetry retry = new DriveWakeRetry(0);
+        int[] runs = {0};
+
+        String result = retry.run("test", () -> {
+            if (++runs[0] == 1) throw new IOException("asleep");
+            return "saved";
+        });
+
+        assertEquals("saved", result);
+        assertEquals(2, runs[0]);
+    }
+
     private static byte[] pngBytes() throws IOException {
         java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB);
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
