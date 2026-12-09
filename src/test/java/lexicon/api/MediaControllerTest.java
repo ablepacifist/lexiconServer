@@ -155,19 +155,33 @@ class MediaControllerTest {
     
     @Test
     void testUploadFromUrl_DownloadFails() {
-        // Arrange
+        // yt-dlp could not fetch the link: the reason is the user's to act on.
         when(mediaManager.uploadMediaFromUrl(anyString(), anyInt(), anyString(), anyString(), anyBoolean(), anyString(), anyString()))
-            .thenThrow(new RuntimeException("Download failed: YouTube error"));
+            .thenThrow(new MediaManagerService.LinkDownloadFailed("Download failed: Video unavailable"));
         
-        // Act
         ResponseEntity<Map<String, Object>> response = mediaController.uploadFromUrl(
             "https://youtube.com/test", 16, "Title", "Desc", true, "VIDEO", "VIDEO"
         );
         
-        // Assert
-        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
         assertFalse((Boolean) response.getBody().get("success"));
-        assertTrue(response.getBody().get("message").toString().contains("Failed to download from URL"));
+        assertEquals("Download failed: Video unavailable", response.getBody().get("message"));
+    }
+
+    @Test
+    void testUploadFromUrl_SavingFailsWithoutLeakingTheDetail() {
+        when(mediaManager.uploadMediaFromUrl(anyString(), anyInt(), anyString(), anyString(), anyBoolean(), anyString(), anyString()))
+            .thenThrow(new java.io.UncheckedIOException("Could not store the download",
+                new java.io.IOException("//wsl.localhost/Ubuntu/mnt/wsl/PHYSICALDRIVE2p1 (The I/O operation has been aborted)")));
+        
+        ResponseEntity<Map<String, Object>> response = mediaController.uploadFromUrl(
+            "https://youtube.com/test", 16, "Title", "Desc", true, "VIDEO", "VIDEO"
+        );
+        
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+        String message = response.getBody().get("message").toString();
+        assertEquals("The link downloaded, but saving it failed. Try again in a minute.", message);
+        assertFalse(message.contains("wsl"));
     }
     
     @Test

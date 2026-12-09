@@ -98,7 +98,8 @@ public class TorrentController {
             return error(HttpStatus.BAD_REQUEST, e.getMessage());
         } catch (Exception e) {
             log.error("Torrent submit failed", e);
-            return error(HttpStatus.INTERNAL_SERVER_ERROR, "Could not queue that torrent.");
+            return error(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "Something went wrong queueing that torrent. Check your torrent list before trying again, in case it was added.");
         }
     }
 

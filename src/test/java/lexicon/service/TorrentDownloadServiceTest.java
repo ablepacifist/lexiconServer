@@ -186,11 +186,106 @@ class TorrentDownloadServiceTest {
                 () -> TorrentDownloadService.validateUrlOrMagnet("ftp://example.com/x.torrent"));
         assertThrows(TorrentDownloadService.TorrentRejected.class,
                 () -> TorrentDownloadService.validateUrlOrMagnet("magnet:?xt=urn:btih:tooshort"));
-        // Server-side request forgery: the same guard the yt-dlp path uses.
-        assertThrows(RuntimeException.class,
+        // Server-side request forgery: the same guard the yt-dlp path uses. Refused as a
+        // rejection with its reason, so the user gets a 400 and a message, not a bare 500.
+        TorrentDownloadService.TorrentRejected loopback = assertThrows(TorrentDownloadService.TorrentRejected.class,
                 () -> TorrentDownloadService.validateUrlOrMagnet("http://127.0.0.1:36568/api/media"));
-        assertThrows(RuntimeException.class,
+        assertTrue(loopback.getMessage().contains("private or local"));
+        assertThrows(TorrentDownloadService.TorrentRejected.class,
                 () -> TorrentDownloadService.validateUrlOrMagnet("http://192.168.1.4/x.torrent"));
+    }
+
+    @Test
+    void aBase32MagnetHashIsReadAsTheHexHashQbittorrentUses() {
+        assertEquals(HASH, TorrentDownloadService.validateUrlOrMagnet(
+                "magnet:?xt=urn:btih:AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH"));
+    }
+
+    // ── duplicates ───────────────────────────────────────────────────────────────────
+
+    /** A small but complete .torrent; its info hash was computed independently with Python. */
+    private static byte[] sampleTorrent() {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        out.writeBytes("d8:announce14:udp://t.est:804:infod6:lengthi5e4:name8:song.mp312:piece lengthi16384e6:pieces20:"
+                .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        for (int i = 0; i < 20; i++) {
+            out.write(i);
+        }
+        out.writeBytes("e7:comment1:xe".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        return out.toByteArray();
+    }
+
+    private static final String SAMPLE_HASH = "0b7dde06434ba8c822ceef9204e12675f9a63689";
+
+    @Test
+    void aTorrentFilesHashIsTheSha1OfItsInfoDictionary() {
+        assertEquals(SAMPLE_HASH, TorrentDownloadService.infoHashOf(sampleTorrent()));
+    }
+
+    @Test
+    void anUnreadableTorrentFileHasNoHashRatherThanAnError() {
+        assertNull(TorrentDownloadService.infoHashOf("d8:announce...e".getBytes()));
+        assertNull(TorrentDownloadService.infoHashOf("d4:infoi3ee".getBytes()));
+        assertNull(TorrentDownloadService.infoHashOf("d9999:infoe".getBytes()));
+        // Deep nesting must not overflow the stack.
+        byte[] nested = new byte[500_000];
+        nested[0] = 'd';
+        java.util.Arrays.fill(nested, 1, nested.length, (byte) 'l');
+        assertNull(TorrentDownloadService.infoHashOf(nested));
+    }
+
+    @Test
+    void aMagnetLexiconAlreadyHasIsRefusedBeforeQbittorrentSeesIt() throws Exception {
+        healthy();
+        TorrentDownload existing = new TorrentDownload(HASH, "lexi-old", "magnet", "Some Torrent", 7, null, false);
+        existing.setStatus(TorrentDownload.Status.DOWNLOADING);
+        when(torrentDatabase.find(HASH)).thenReturn(Optional.of(existing));
+
+        TorrentDownloadService.TorrentRejected e = assertThrows(TorrentDownloadService.TorrentRejected.class,
+                () -> service.submit(magnetRequest()));
+
+        assertTrue(e.getMessage().contains("already in your torrent list (downloading)"));
+        verify(qbittorrent, never()).addTorrentUrl(anyString(), anyString(), anyString());
+        verify(torrentDatabase, never()).save(any());
+    }
+
+    @Test
+    void aTorrentFileLexiconAlreadyHasIsRefusedBeforeQbittorrentSeesIt() throws Exception {
+        healthy();
+        TorrentDownload existing = new TorrentDownload(SAMPLE_HASH, "lexi-old", "file:x.torrent", "song", 7, null, false);
+        existing.setStatus(TorrentDownload.Status.FAILED);
+        when(torrentDatabase.find(SAMPLE_HASH)).thenReturn(Optional.of(existing));
+        TorrentDownloadService.TorrentRequest request = new TorrentDownloadService.TorrentRequest();
+        request.userId = 7;
+        request.torrentFile = sampleTorrent();
+        request.filename = "x.torrent";
+
+        TorrentDownloadService.TorrentRejected e = assertThrows(TorrentDownloadService.TorrentRejected.class,
+                () -> service.submit(request));
+
+        assertTrue(e.getMessage().contains("Remove it from your torrent list"));
+        verify(qbittorrent, never()).addTorrentFile(any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void aLinkToATorrentLexiconAlreadyHasIsTakenBackOutWithoutItsFiles() throws Exception {
+        healthy();
+        // qBittorrent took it as new: only the tag this submit gave it.
+        when(qbittorrent.byTag(anyString())).thenAnswer(call -> List.of(new QBittorrentClient.TorrentInfo(
+                HASH, "Some Torrent", "stoppedDL", 0, 100, 0, 0, call.getArgument(0), "//host/share/torrents", 0)));
+        TorrentDownload existing = new TorrentDownload(HASH, "lexi-old", "https://x", "Some Torrent", 7, null, false);
+        existing.setStatus(TorrentDownload.Status.COMPLETED);
+        when(torrentDatabase.find(HASH)).thenReturn(Optional.of(existing));
+        TorrentDownloadService.TorrentRequest request = new TorrentDownloadService.TorrentRequest();
+        request.userId = 7;
+        request.urlOrMagnet = "https://archive.org/download/item/item.torrent";
+
+        assertThrows(TorrentDownloadService.TorrentRejected.class, () -> service.submit(request));
+
+        // The earlier download's files may share the save folder, so they stay.
+        verify(qbittorrent).delete(HASH, false);
+        verify(qbittorrent, never()).delete(HASH, true);
+        verify(torrentDatabase, never()).save(any());
     }
 
     @Test

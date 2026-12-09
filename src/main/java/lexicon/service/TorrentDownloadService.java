@@ -16,12 +16,16 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -187,15 +191,28 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
         ensureCategory();
 
         String tag = "lexi-" + UUID.randomUUID();
-        String magnetHash = null;
+        boolean isFile = request.torrentFile != null && request.torrentFile.length > 0;
+        // Known up front for a magnet or a .torrent file; an http(s) link's hash only once
+        // qBittorrent has fetched it.
+        String knownHash;
+        if (isFile) {
+            validateTorrentFile(request.torrentFile);
+            knownHash = infoHashOf(request.torrentFile);
+        } else {
+            knownHash = validateUrlOrMagnet(request.urlOrMagnet);
+        }
+        if (knownHash != null) {
+            torrentDatabase.find(knownHash).ifPresent(existing -> {
+                throw alreadyAdded(existing);
+            });
+        }
+
         try {
-            if (request.torrentFile != null && request.torrentFile.length > 0) {
-                validateTorrentFile(request.torrentFile);
+            if (isFile) {
                 qbittorrent.addTorrentFile(request.torrentFile,
                         request.filename == null || request.filename.isBlank() ? "upload.torrent" : request.filename,
                         saveRoot, tag);
             } else {
-                magnetHash = validateUrlOrMagnet(request.urlOrMagnet);
                 qbittorrent.addTorrentUrl(request.urlOrMagnet.trim(), saveRoot, tag);
             }
         } catch (IOException e) {
@@ -205,7 +222,19 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
             throw new TorrentRejected("Interrupted while adding the torrent");
         }
 
-        QBittorrentClient.TorrentInfo added = awaitRegistration(tag, magnetHash);
+        QBittorrentClient.TorrentInfo added = awaitRegistration(tag, knownHash);
+        if (knownHash == null) {
+            Optional<TorrentDownload> existing = torrentDatabase.find(added.hash());
+            if (existing.isPresent()) {
+                // A link to a torrent Lexicon already tracks. Saving it again would hit the
+                // primary key. When qBittorrent took it as a new torrent (only our tag on it),
+                // take that copy back out; the files on disk may be the earlier download's.
+                if (tag.equals(added.tags().trim())) {
+                    discard(added.hash(), false);
+                }
+                throw alreadyAdded(existing.get());
+            }
+        }
         TorrentDownload download = new TorrentDownload(
                 added.hash(), tag,
                 request.torrentFile != null ? "file:" + request.filename : request.urlOrMagnet,
@@ -491,12 +520,19 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
         String trimmed = input.trim();
         java.util.regex.Matcher magnet = MAGNET.matcher(trimmed);
         if (magnet.matches()) {
-            return magnet.group(1).toLowerCase(Locale.ROOT);
+            String hash = magnet.group(1);
+            // qBittorrent and the database use the 40-character hex form.
+            return hash.length() == 32 ? base32ToHex(hash) : hash.toLowerCase(Locale.ROOT);
         }
         if (trimmed.toLowerCase(Locale.ROOT).startsWith("http://")
                 || trimmed.toLowerCase(Locale.ROOT).startsWith("https://")) {
-            // Same guard the yt-dlp path uses: no loopback, no LAN, no link-local.
-            lexicon.utils.UrlSafety.requirePublicHttpUrl(trimmed);
+            // Same guard the yt-dlp path uses: no loopback, no LAN, no link-local. Its
+            // messages are written for the user, so they go back as a rejection, not a 500.
+            try {
+                lexicon.utils.UrlSafety.requirePublicHttpUrl(trimmed);
+            } catch (IllegalArgumentException e) {
+                throw new TorrentRejected(e.getMessage());
+            }
             return null;
         }
         throw new TorrentRejected("Only magnet links and http(s) links to a .torrent are accepted.");
@@ -526,7 +562,115 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
                 throw new TorrentRejected("qBittorrent stopped answering: " + e.getMessage());
             }
         }
-        throw new TorrentRejected("qBittorrent did not register the torrent. It may already be in the list.");
+        throw new TorrentRejected("qBittorrent did not confirm the torrent in time. "
+                + "Check your torrent list in a minute before adding it again.");
+    }
+
+    /** The refusal for a torrent Lexicon already has, finished or not. */
+    private static TorrentRejected alreadyAdded(TorrentDownload existing) {
+        if (existing.getStatus() == TorrentDownload.Status.FAILED) {
+            return new TorrentRejected("That torrent was added before and failed. "
+                    + "Remove it from your torrent list, then add it again.");
+        }
+        return new TorrentRejected("That torrent is already in your torrent list ("
+                + existing.getStatus().name().toLowerCase(Locale.ROOT) + ").");
+    }
+
+    /**
+     * The v1 info hash of a .torrent file: the SHA-1 of its bencoded {@code info} value, the
+     * same hash qBittorrent reports. Null when the file cannot be read that far (or is a
+     * v2-only torrent, whose hash qBittorrent shortens differently); that only skips the early
+     * duplicate check, and qBittorrent still judges the file itself.
+     */
+    static String infoHashOf(byte[] torrent) {
+        try {
+            if (torrent.length < 2 || torrent[0] != 'd') {
+                return null;
+            }
+            int i = 1;
+            while (torrent[i] != 'e') {
+                int keyEnd = bencodeStringEnd(torrent, i);
+                int colon = indexOf(torrent, (byte) ':', i);
+                String key = new String(torrent, colon + 1, keyEnd - colon - 1, StandardCharsets.US_ASCII);
+                int valueEnd = bencodeValueEnd(torrent, keyEnd);
+                if (key.equals("info")) {
+                    if (torrent[keyEnd] != 'd') {
+                        return null;
+                    }
+                    MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
+                    sha1.update(torrent, keyEnd, valueEnd - keyEnd);
+                    return HexFormat.of().formatHex(sha1.digest());
+                }
+                i = valueEnd;
+            }
+            return null;
+        } catch (RuntimeException | NoSuchAlgorithmException e) {
+            return null; // Truncated or not bencode at all.
+        }
+    }
+
+    /**
+     * The index just past the bencoded value starting at {@code start}. A loop with a depth
+     * count rather than recursion, so a file of nested lists cannot overflow the stack.
+     */
+    private static int bencodeValueEnd(byte[] data, int start) {
+        int i = start;
+        int depth = 0;
+        do {
+            byte c = data[i];
+            if (c == 'l' || c == 'd') {
+                depth++;
+                i++;
+            } else if (c == 'e') {
+                depth--;
+                i++;
+            } else if (c == 'i') {
+                i = indexOf(data, (byte) 'e', i) + 1;
+            } else {
+                i = bencodeStringEnd(data, i);
+            }
+        } while (depth > 0);
+        if (depth < 0) {
+            throw new IllegalArgumentException("Unbalanced bencode");
+        }
+        return i;
+    }
+
+    /** The index just past a bencoded string ({@code <length>:<bytes>}) starting at {@code start}. */
+    private static int bencodeStringEnd(byte[] data, int start) {
+        int colon = indexOf(data, (byte) ':', start);
+        long end = colon + 1L + Long.parseLong(new String(data, start, colon - start, StandardCharsets.US_ASCII));
+        if (colon == start || end < colon + 1L || end > data.length) {
+            throw new IllegalArgumentException("Bad bencode string");
+        }
+        return (int) end;
+    }
+
+    private static int indexOf(byte[] data, byte wanted, int from) {
+        for (int i = from; i < data.length; i++) {
+            if (data[i] == wanted) {
+                return i;
+            }
+        }
+        throw new IllegalArgumentException("Truncated bencode");
+    }
+
+    /** A 32-character base32 magnet hash as the 40-character hex form. */
+    static String base32ToHex(String base32) {
+        String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        byte[] out = new byte[20];
+        int buffer = 0;
+        int bits = 0;
+        int index = 0;
+        for (char c : base32.toUpperCase(Locale.ROOT).toCharArray()) {
+            buffer = (buffer << 5) | alphabet.indexOf(c);
+            bits += 5;
+            if (bits >= 8) {
+                out[index++] = (byte) (buffer >> (bits - 8));
+                bits -= 8;
+            }
+        }
+        return HexFormat.of().formatHex(out);
     }
 
     private void requireFreeSpace(long incomingBytes) {

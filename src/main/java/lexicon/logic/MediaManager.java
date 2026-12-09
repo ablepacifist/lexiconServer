@@ -15,6 +15,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
@@ -164,12 +165,11 @@ public class MediaManager implements MediaManagerService {
         YtDlpService.DownloadResult result = ytDlpService.downloadFromUrl(url, dlType, outputDir);
         
         if (!result.isSuccess()) {
-            throw new RuntimeException(result.getErrorMessage());
+            throw new LinkDownloadFailed(result.getErrorMessage());
         }
         
+        File downloadedFile = result.getFile();
         try {
-            File downloadedFile = result.getFile();
-            
             int id = mediaDatabase.getNextMediaFileId();
             MediaType type = MediaType.fromString(mediaType);
             
@@ -210,16 +210,14 @@ public class MediaManager implements MediaManagerService {
                 mediaDatabase.storeFileData(id, fileData);
             }
             
-            // Clean up temporary file
-            if (!downloadedFile.delete()) {
-                System.err.println("Warning: Failed to delete temporary file: " + downloadedFile.getAbsolutePath());
-            }
-            
             return mediaFile;
         } catch (IOException e) {
-            throw new RuntimeException("Failed to process downloaded file: " + e.getMessage(), e);
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to upload from URL: " + e.getMessage(), e);
+            throw new UncheckedIOException("Could not store the download of " + url, e);
+        } finally {
+            // Also when storing failed: yt-dlp's copy in the temp folder is never needed again.
+            if (downloadedFile.exists() && !downloadedFile.delete()) {
+                System.err.println("Warning: Failed to delete temporary file: " + downloadedFile.getAbsolutePath());
+            }
         }
     }
     

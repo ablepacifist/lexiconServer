@@ -96,15 +96,18 @@ public class MediaController {
             response.put("mediaFile", mediaFile);
             
             return ResponseEntity.ok(response);
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | MediaManagerService.LinkDownloadFailed e) {
+            // A bad link, or one yt-dlp could not fetch: the reason is the user's to act on.
             Map<String, Object> error = new HashMap<>();
             error.put("success", false);
             error.put("message", e.getMessage());
             return ResponseEntity.badRequest().body(error);
         } catch (Exception e) {
+            // Storage or the database: the detail (drive paths included) stays in the log.
+            log.error("Saving the download of {} failed", url, e);
             Map<String, Object> error = new HashMap<>();
             error.put("success", false);
-            error.put("message", "Failed to download from URL: " + e.getMessage());
+            error.put("message", "The link downloaded, but saving it failed. Try again in a minute.");
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(error);
         }
     }

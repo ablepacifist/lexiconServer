@@ -184,12 +184,15 @@ public class YtDlpService {
             return new DownloadResult(true, downloadedFile, title, contentType, null);
             
         } catch (IOException e) {
-            return new DownloadResult(false, null, null, null, "IO Error: " + e.getMessage());
+            // The message goes to the user; the detail (paths, OS errors) stays in the log.
+            System.err.println("yt-dlp could not run for " + url + ": " + e);
+            return new DownloadResult(false, null, null, null, "The server could not run the downloader.");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new DownloadResult(false, null, null, null, "Download interrupted");
         } catch (Exception e) {
-            return new DownloadResult(false, null, null, null, "Unexpected error: " + e.getMessage());
+            System.err.println("yt-dlp download of " + url + " failed: " + e);
+            return new DownloadResult(false, null, null, null, "Something went wrong downloading that link.");
         }
     }
     

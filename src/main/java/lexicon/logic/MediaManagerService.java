@@ -11,6 +11,13 @@ import java.util.Map;
  * Following the same pattern as Alchemy's service layer
  */
 public interface MediaManagerService {
+
+    /** A link that could not be downloaded, with a reason written for the user. */
+    class LinkDownloadFailed extends RuntimeException {
+        public LinkDownloadFailed(String message) {
+            super(message);
+        }
+    }
     
     /**
      * Upload a new media file
@@ -19,6 +26,9 @@ public interface MediaManagerService {
     
     /**
      * Upload media from a URL using yt-dlp
+     *
+     * @throws IllegalArgumentException when the URL or title is missing
+     * @throws LinkDownloadFailed when yt-dlp could not fetch the link
      */
     MediaFile uploadMediaFromUrl(String url, int userId, String title, String description, boolean isPublic, String mediaType, String downloadType);
     

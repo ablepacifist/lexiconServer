@@ -168,10 +168,28 @@ class MediaManagerTest {
         when(ytDlpService.downloadFromUrl(anyString(), any(), anyString())).thenReturn(mockResult);
         
         // Act & Assert
-        RuntimeException exception = assertThrows(RuntimeException.class, () -> {
+        MediaManagerService.LinkDownloadFailed exception = assertThrows(MediaManagerService.LinkDownloadFailed.class, () -> {
             mediaManager.uploadMediaFromUrl("https://bad-url.com", 16, "Title", "Desc", true, "VIDEO", "VIDEO");
         });
-        assertTrue(exception.getMessage().contains("Download failed"));
+        assertEquals("Download failed: Invalid URL", exception.getMessage());
+    }
+
+    @Test
+    void testUploadMediaFromUrl_SavingFailsStillDeletesTheTempFile() throws Exception {
+        File tempFile = File.createTempFile("download_", ".mp3");
+        tempFile.deleteOnExit();
+        java.nio.file.Files.write(tempFile.toPath(), new byte[]{1, 2, 3, 4});
+        when(ytDlpService.downloadFromUrl(anyString(), any(), anyString()))
+            .thenReturn(new YtDlpService.DownloadResult(true, tempFile, "Song", "audio/mpeg", null));
+        when(mediaDatabase.getNextMediaFileId()).thenReturn(5);
+        when(fileStorageService.storeFileFromPath(any(), anyString(), any()))
+            .thenThrow(new IOException("Every drive refused the file"));
+
+        assertThrows(java.io.UncheckedIOException.class, () ->
+            mediaManager.uploadMediaFromUrl("https://youtube.com/test", 16, "Title", "Desc", true, "MUSIC", "AUDIO_ONLY"));
+
+        assertFalse(tempFile.exists(), "the temp download is cleaned up even when saving fails");
+        verify(mediaDatabase, never()).addMediaFile(any());
     }
     
     @Test
