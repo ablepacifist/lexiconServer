@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Value;
 import java.io.*;
 import java.nio.file.*;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -14,6 +15,12 @@ public class YtDlpService {
     @Value("${ytdlp.cookies.path:cookies.txt}")
     private String cookiesPath = "cookies.txt"; // Spring overrides this from ytdlp.cookies.path; keep a safe default for direct construction
     
+    /** How long one download may run before it is stopped. Not final, so tests can shorten it. */
+    Duration downloadTimeout = Duration.ofMinutes(5);
+
+    /** How long to wait for yt-dlp's last output after it exits or is stopped. */
+    private static final long OUTPUT_DRAIN_MILLIS = 10_000;
+
     public enum DownloadType {
         AUDIO_ONLY,
         VIDEO
@@ -141,30 +148,31 @@ public class YtDlpService {
         
         try {
             Process process = startProcess(command);
-            
-            // Capture output
-            StringBuilder output = new StringBuilder();
-            
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    output.append(line).append("\n");
-                    System.out.println("yt-dlp: " + line);
-                }
-            }
-            
-            // Wait for process to complete (with timeout)
-            boolean finished = process.waitFor(5, TimeUnit.MINUTES);
-            
+
+            // The output is read on its own thread so the timeout below starts now. Reading it
+            // here first meant a hung yt-dlp, whose output never ends, was never timed out.
+            StringBuffer output = new StringBuffer();
+            Thread reader = Thread.ofVirtual().start(() -> readOutput(process, output));
+
+            boolean finished = process.waitFor(downloadTimeout.toMillis(), TimeUnit.MILLISECONDS);
+
             if (!finished) {
-                process.destroy();
-                return new DownloadResult(false, null, null, null, "Download timed out after 5 minutes");
+                stop(process);
+                reader.join(OUTPUT_DRAIN_MILLIS);
+                deletePartialFiles(outputDirectory, filenameBase);
+                System.err.println("yt-dlp timed out downloading " + url);
+                return new DownloadResult(false, null, null, null,
+                        "That link took longer than " + downloadTimeout.toMinutes()
+                                + " minutes to download, so it was stopped.");
             }
-            
+            // An ffmpeg child can hold the pipe open briefly after yt-dlp exits.
+            reader.join(OUTPUT_DRAIN_MILLIS);
+
             int exitCode = process.exitValue();
             
             if (exitCode != 0) {
                 String errorMsg = parseErrorMessage(output.toString());
+                deletePartialFiles(outputDirectory, filenameBase);
                 return new DownloadResult(false, null, null, null, "Download failed: " + errorMsg);
             }
             
@@ -196,6 +204,36 @@ public class YtDlpService {
         }
     }
     
+    /** Copies yt-dlp's output into {@code output}, also echoing it to the log. */
+    private static void readOutput(Process process, StringBuffer output) {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                output.append(line).append("\n");
+                System.out.println("yt-dlp: " + line);
+            }
+        } catch (IOException e) {
+            // The stream closes under us when a timed-out yt-dlp is killed; nothing to report.
+        }
+    }
+
+    /** Kills yt-dlp and whatever it started (ffmpeg for audio), so nothing keeps downloading. */
+    private static void stop(Process process) {
+        process.descendants().forEach(ProcessHandle::destroyForcibly);
+        process.destroyForcibly();
+    }
+
+    /** Removes what a stopped download left behind (.part, .ytdl, half-converted files). */
+    private static void deletePartialFiles(File directory, String filenameBase) {
+        File[] leftovers = directory.listFiles((dir, name) -> name.startsWith(filenameBase));
+        if (leftovers == null) return;
+        for (File leftover : leftovers) {
+            if (!leftover.delete()) {
+                System.err.println("Could not delete the partial download " + leftover);
+            }
+        }
+    }
+
     /** Seam for tests: the URL policy (public http(s) only). */
     void validateUrl(String url) {
         UrlSafety.requirePublicHttpUrl(url);

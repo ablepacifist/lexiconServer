@@ -426,6 +426,100 @@ class YtDlpServiceTest {
             assertFalse(r.isSuccess(), bad);
         }
     }
+
+    /**
+     * A yt-dlp stand-in. Its output stays open until it is killed, as a hung download's does,
+     * unless it was told to exit straight away with the given output and exit code.
+     */
+    private static class FakeYtDlp extends Process {
+        private final java.util.concurrent.CountDownLatch killed = new java.util.concurrent.CountDownLatch(1);
+        private final boolean hangs;
+        private final byte[] output;
+        private final int exitCode;
+        boolean childrenKilled;
+
+        FakeYtDlp(boolean hangs, String output, int exitCode) {
+            this.hangs = hangs;
+            this.output = output.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            this.exitCode = exitCode;
+        }
+
+        @Override public java.io.OutputStream getOutputStream() { return java.io.OutputStream.nullOutputStream(); }
+        @Override public java.io.InputStream getErrorStream() { return java.io.InputStream.nullInputStream(); }
+        @Override public java.io.InputStream getInputStream() {
+            if (!hangs) return new java.io.ByteArrayInputStream(output);
+            return new java.io.InputStream() {
+                @Override public int read() throws java.io.IOException {
+                    try {
+                        killed.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    throw new java.io.IOException("Stream closed");
+                }
+            };
+        }
+        @Override public boolean waitFor(long timeout, java.util.concurrent.TimeUnit unit) throws InterruptedException {
+            return !hangs || killed.await(timeout, unit);
+        }
+        @Override public int waitFor() throws InterruptedException {
+            if (hangs) killed.await();
+            return exitValue();
+        }
+        @Override public int exitValue() { return hangs ? 137 : exitCode; }
+        @Override public void destroy() { killed.countDown(); }
+        @Override public Process destroyForcibly() { killed.countDown(); return this; }
+        @Override public java.util.stream.Stream<ProcessHandle> descendants() {
+            childrenKilled = true;
+            return java.util.stream.Stream.empty();
+        }
+    }
+
+    /** Runs downloads against a {@link FakeYtDlp}, creating the partial file a real one would. */
+    private static class ScriptedYtDlpService extends OfflineYtDlpService {
+        final FakeYtDlp process;
+
+        ScriptedYtDlpService(FakeYtDlp process) {
+            this.process = process;
+        }
+
+        @Override
+        Process startProcess(java.util.List<String> command) throws java.io.IOException {
+            launched.add(new java.util.ArrayList<>(command));
+            String template = command.get(command.indexOf("-o") + 1);
+            Files.createFile(Path.of(template.replace("%(ext)s", "webm.part")));
+            return process;
+        }
+    }
+
+    @Test
+    void aHungDownloadIsStoppedAtTheTimeoutAndItsPartialFileRemoved() {
+        FakeYtDlp hung = new FakeYtDlp(true, "", 0);
+        ScriptedYtDlpService service = new ScriptedYtDlpService(hung);
+        service.downloadTimeout = java.time.Duration.ofMillis(200);
+
+        YtDlpService.DownloadResult result = assertTimeoutPreemptively(java.time.Duration.ofSeconds(10),
+                () -> service.downloadFromUrl("https://example.com/watch?v=hang",
+                        YtDlpService.DownloadType.AUDIO_ONLY, tempDir.toString()));
+
+        assertFalse(result.isSuccess());
+        assertTrue(result.getErrorMessage().contains("took longer than"), result.getErrorMessage());
+        assertTrue(hung.childrenKilled, "ffmpeg and any other child must be killed too");
+        assertEquals(0, tempDir.toFile().listFiles().length, "the partial download must be deleted");
+    }
+
+    @Test
+    void aFailedDownloadStillReportsYtDlpsReason() {
+        FakeYtDlp failing = new FakeYtDlp(false, "[youtube] abc: Downloading webpage\nERROR: Video unavailable\n", 1);
+        ScriptedYtDlpService service = new ScriptedYtDlpService(failing);
+
+        YtDlpService.DownloadResult result = service.downloadFromUrl("https://example.com/watch?v=gone",
+                YtDlpService.DownloadType.AUDIO_ONLY, tempDir.toString());
+
+        assertFalse(result.isSuccess());
+        assertEquals("Download failed: Video unavailable", result.getErrorMessage());
+        assertEquals(0, tempDir.toFile().listFiles().length, "a failed download leaves nothing behind");
+    }
 }
 
 
