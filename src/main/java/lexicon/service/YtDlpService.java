@@ -152,7 +152,9 @@ public class YtDlpService {
             // The output is read on its own thread so the timeout below starts now. Reading it
             // here first meant a hung yt-dlp, whose output never ends, was never timed out.
             StringBuffer output = new StringBuffer();
-            Thread reader = Thread.ofVirtual().start(() -> readOutput(process, output));
+            Thread reader = new Thread(() -> readOutput(process, output), "yt-dlp-output");
+            reader.setDaemon(true);
+            reader.start();
 
             boolean finished = process.waitFor(downloadTimeout.toMillis(), TimeUnit.MILLISECONDS);
 
