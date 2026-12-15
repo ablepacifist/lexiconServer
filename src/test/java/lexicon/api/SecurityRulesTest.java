@@ -28,6 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringJUnitWebConfig(classes = {LexiconSecurityConfig.class, SecurityRulesTest.Stub.class, SecurityTestBeans.class})
 @TestPropertySource(properties = {
         "lexicon.service-token=svc-secret-for-tests",
+        "lexi.tool.token=lexi-secret-for-tests",
         "app.update.public-metadata=true",
         "app.update.public-download=true",
         "cors.allowed.origins=http://localhost:3000"
@@ -72,6 +73,10 @@ class SecurityRulesTest {
 
     private ResultActions asBridge(HttpMethod method, String path) throws Exception {
         return mvc.perform(request(method, path).header("X-Service-Token", "svc-secret-for-tests"));
+    }
+
+    private ResultActions asLexi(HttpMethod method, String path) throws Exception {
+        return mvc.perform(request(method, path).header("X-Lexi-Token", "lexi-secret-for-tests"));
     }
 
     // ---------------------------------------------------------------- open routes
@@ -195,6 +200,47 @@ class SecurityRulesTest {
         asPlayer(HttpMethod.PUT, "/api/admin/players/5/role").andExpect(status().isOk());
         anonymous(HttpMethod.PUT, "/api/admin/players/5/role").andExpect(status().isUnauthorized());
         asBridge(HttpMethod.PUT, "/api/admin/players/5/role").andExpect(status().isForbidden());
+    }
+
+    // ------------------------------------------------------------------- Lexi
+
+    private static final String[][] RECORDER_ROUTES = {
+            {"POST", "/api/recorder/recordings"}, {"POST", "/api/recorder/recordings/3/transcript-segments"},
+            {"POST", "/api/recorder/recordings/3/end"}, {"GET", "/api/recorder/recordings/next-awaiting-summary"},
+            {"PUT", "/api/recorder/recordings/3/summary"}, {"PUT", "/api/recorder/recordings/3/summary-error"}};
+
+    @Test
+    void onlyLexiMayUseTheRecorderRoutes() throws Exception {
+        for (String[] r : RECORDER_ROUTES) {
+            HttpMethod method = HttpMethod.valueOf(r[0]);
+            asLexi(method, r[1]).andExpect(status().isOk());
+            anonymous(method, r[1]).andExpect(status().isUnauthorized());
+            asPlayer(method, r[1]).andExpect(status().isForbidden());
+            asBridge(method, r[1]).andExpect(status().isForbidden());
+            mvc.perform(request(method, r[1]).header("X-Lexi-Token", "svc-secret-for-tests"))
+                    .andExpect(status().isUnauthorized());
+        }
+    }
+
+    @Test
+    void lexiTokenOpensNothingElse() throws Exception {
+        for (String[] r : new String[][]{
+                {"GET", "/api/recordings"}, {"GET", "/api/recordings/3/transcript"}, {"DELETE", "/api/recordings/3"},
+                {"GET", "/api/players"}, {"GET", "/api/players/5"}, {"POST", "/api/media/upload"},
+                {"POST", "/api/messages"}, {"GET", "/api/notifications"}, {"POST", "/api/push/send"},
+                {"GET", "/api/permissions/5"}, {"PUT", "/api/admin/players/5/role"}}) {
+            asLexi(HttpMethod.valueOf(r[0]), r[1]).andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
+    void recordingsNeedASignedInPlayer() throws Exception {
+        for (String[] r : new String[][]{
+                {"GET", "/api/recordings"}, {"GET", "/api/recordings/3"}, {"GET", "/api/recordings/3/transcript"},
+                {"PUT", "/api/recordings/3"}, {"DELETE", "/api/recordings/3"}, {"PUT", "/api/recordings/vocabulary"}}) {
+            anonymous(HttpMethod.valueOf(r[0]), r[1]).andExpect(status().isUnauthorized());
+            asPlayer(HttpMethod.valueOf(r[0]), r[1]).andExpect(status().isOk()); // the service decides who may do what
+        }
     }
 
     @Test

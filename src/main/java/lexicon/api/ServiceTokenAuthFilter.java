@@ -10,11 +10,15 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.function.Supplier;
 
 /**
  * Lets a trusted backend (the GTW Mumble bridge) call Lexicon without a player login by
  * sending {@code X-Service-Token: <secret>}. The secret comes from LEXICON_SERVICE_TOKEN;
  * when that is empty the filter is inert, so nothing changes until it is configured.
+ *
+ * Lexi on the Pi uses the same mechanism with its own header, token and principal, which opens only the
+ * recorder routes.
  *
  * A wrong token is simply ignored (the request stays anonymous) rather than rejected, so a
  * stale header can never lock out a request that is also carrying a valid player session.
@@ -22,23 +26,38 @@ import java.security.MessageDigest;
 public class ServiceTokenAuthFilter extends OncePerRequestFilter {
 
     public static final String HEADER = "X-Service-Token";
+    public static final String LEXI_HEADER = "X-Lexi-Token";
 
+    private final String header;
+    private final Supplier<LexiconPrincipal> principal;
     private final byte[] expectedDigest;
 
     public ServiceTokenAuthFilter(String configuredToken) {
+        this(HEADER, configuredToken, LexiconPrincipal::service);
+    }
+
+    public ServiceTokenAuthFilter(String header, String configuredToken, Supplier<LexiconPrincipal> principal) {
+        this.header = header;
+        this.principal = principal;
         this.expectedDigest = (configuredToken == null || configuredToken.isBlank())
                 ? null
                 : sha256(configuredToken.trim());
+    }
+
+    /** Spring runs a filter class once per request; without its own mark, the second token's filter would be skipped. */
+    @Override
+    protected String getAlreadyFilteredAttributeName() {
+        return super.getAlreadyFilteredAttributeName() + "." + header;
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
         if (expectedDigest != null) {
-            String presented = request.getHeader(HEADER);
+            String presented = request.getHeader(header);
             // Compare fixed-length digests in constant time so the secret's length and content do not leak
             if (presented != null && MessageDigest.isEqual(expectedDigest, sha256(presented.trim()))) {
-                SecurityContextHolder.getContext().setAuthentication(LexiconPrincipal.service());
+                SecurityContextHolder.getContext().setAuthentication(principal.get());
             }
         }
         chain.doFilter(request, response);

@@ -32,6 +32,7 @@ public class LexiconSecurityConfig {
     // hasRole() adds the ROLE_ prefix itself
     private static final String ROLE_USER = "USER";
     private static final String ROLE_SERVICE = "SERVICE";
+    private static final String ROLE_LEXI = "LEXI";
 
     @Value("${cors.allowed.origins:}")
     private String allowedOrigins;
@@ -51,6 +52,10 @@ public class LexiconSecurityConfig {
     // Shared secret the GTW Mumble bridge sends as X-Service-Token. Empty = service access off.
     @Value("${lexicon.service-token:}")
     private String serviceToken;
+
+    // Shared secret Lexi on the Pi sends as X-Lexi-Token to save its recordings. Empty = recorder routes off.
+    @Value("${lexi.tool.token:}")
+    private String lexiToken;
 
     // Transition switch for deploying the bridge: while true, the routes the GTW bridge used to call
     // without credentials stay open. Set LEXICON_LEGACY_OPEN_ROUTES=false (or remove it) once the
@@ -134,6 +139,9 @@ public class LexiconSecurityConfig {
                     auth.requestMatchers(HttpMethod.GET, bridgeReads).hasAnyRole(ROLE_USER, ROLE_SERVICE);
                 }
 
+                // Lexi on the Pi saves its recordings here; players read them through /api/recordings
+                auth.requestMatchers("/api/recorder/**").hasRole(ROLE_LEXI);
+
                 // Everything else under /api needs a signed-in player
                 auth.requestMatchers("/api/**").hasRole(ROLE_USER);
                 auth.anyRequest().permitAll();
@@ -147,6 +155,8 @@ public class LexiconSecurityConfig {
             .exceptionHandling(ex -> ex.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
             // After SessionManagementFilter so Spring's concurrent-session control stays out of Lexicon's own sessions
             .addFilterAfter(new ServiceTokenAuthFilter(serviceToken), SessionManagementFilter.class)
+            .addFilterAfter(new ServiceTokenAuthFilter(ServiceTokenAuthFilter.LEXI_HEADER, lexiToken, LexiconPrincipal::lexi),
+                    SessionManagementFilter.class)
             .addFilterAfter(new RememberMeSessionFilter(rememberMe, players), ServiceTokenAuthFilter.class)
             .addFilterAfter(new SessionAuthFilter(), RememberMeSessionFilter.class)
             .formLogin(form -> form.disable());

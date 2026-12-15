@@ -24,5 +24,7 @@ public enum Permission {
     /** Ask for a game server restart; it runs once the server is empty or an admin approves (GTW bridge). */
     GAMESERVER_REQUEST_RESTART,
     /** Game server admin: stop, restart now, logs, console, approve restart requests (GTW bridge). */
-    GAMESERVER_ADMIN
+    GAMESERVER_ADMIN,
+    /** Read the transcripts of recordings such as D&amp;D sessions, and edit, delete or redo their summaries (Lexicon). */
+    MANAGE_RECORDINGS
 }

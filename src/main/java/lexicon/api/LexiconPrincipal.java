@@ -19,14 +19,18 @@ public final class LexiconPrincipal extends AbstractAuthenticationToken {
 
     public static final String ROLE_USER = "ROLE_USER";
     public static final String ROLE_SERVICE = "ROLE_SERVICE";
+    /** Lexi on the Pi, which may only save recordings. */
+    public static final String ROLE_LEXI = "ROLE_LEXI";
 
     private final Integer userId;
     private final String username;
+    private final String role;
 
     private LexiconPrincipal(Integer userId, String username, String role) {
         super(List.<GrantedAuthority>of(new SimpleGrantedAuthority(role)));
         this.userId = userId;
         this.username = username;
+        this.role = role;
         setAuthenticated(true);
     }
 
@@ -38,13 +42,17 @@ public final class LexiconPrincipal extends AbstractAuthenticationToken {
         return new LexiconPrincipal(null, "service", ROLE_SERVICE);
     }
 
-    /** The player id, or null for the service principal. */
+    public static LexiconPrincipal lexi() {
+        return new LexiconPrincipal(null, "lexi", ROLE_LEXI);
+    }
+
+    /** The player id, or null for the service and Lexi principals. */
     public Integer getUserId() {
         return userId;
     }
 
     public boolean isService() {
-        return userId == null;
+        return ROLE_SERVICE.equals(role);
     }
 
     @Override
@@ -65,6 +73,9 @@ public final class LexiconPrincipal extends AbstractAuthenticationToken {
         LexiconPrincipal p = current();
         if (p == null || p.isService() || claimedUserId == null) {
             return false;
+        }
+        if (p.getUserId() == null) {
+            return true; // Lexi has no player of its own and may not act for one
         }
         try {
             return p.getUserId() != Integer.parseInt(claimedUserId.toString().trim());
