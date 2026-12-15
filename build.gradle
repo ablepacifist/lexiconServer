@@ -9,6 +9,12 @@ group = 'my.lexicon'
 version = '1.0.0'
 sourceCompatibility = '17'
 
+// The live server runs on Java 17. sourceCompatibility alone still lets a newer JDK compile calls
+// that only exist in later versions, which then fail to build on the live machine.
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+}
+
 repositories {
     mavenCentral()
 }
