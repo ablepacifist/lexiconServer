@@ -64,7 +64,11 @@ public class PushNotificationController {
         }
 
         PushSubscription sub = new PushSubscription(userId, endpoint, p256dh, auth, userAgent);
-        pushService.subscribe(sub);
+        try {
+            pushService.subscribe(sub);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
 
         return ResponseEntity.ok(Map.of("success", true, "message", "Push subscription registered"));
     }

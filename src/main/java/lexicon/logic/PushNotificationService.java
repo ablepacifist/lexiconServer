@@ -1,7 +1,9 @@
 package lexicon.logic;
 
+import com.fasterxml.jackson.databind.node.TextNode;
 import lexicon.data.IPushSubscriptionDatabase;
 import lexicon.object.PushSubscription;
+import lexicon.utils.UrlSafety;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,6 +31,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Web Push notification service implementing RFC 8291 (message encryption)
@@ -103,7 +106,12 @@ public class PushNotificationService {
         return serverPublicKey != null && serverPrivateKey != null;
     }
 
+    /** @throws IllegalArgumentException when the endpoint is not a public https address, like every push service has */
     public void subscribe(PushSubscription subscription) {
+        UrlSafety.requirePublicHttpUrl(subscription.getEndpoint());
+        if (!subscription.getEndpoint().toLowerCase(Locale.ROOT).startsWith("https://")) {
+            throw new IllegalArgumentException("A push endpoint must use https");
+        }
         pushDb.saveSubscription(subscription);
         log.info("Push subscription saved for userId={}", subscription.getUserId());
     }
@@ -177,7 +185,7 @@ public class PushNotificationService {
 
     private String jsonEscape(String value) {
         if (value == null) return "null";
-        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+        return TextNode.valueOf(value).toString(); // messages can contain line breaks, which JSON must escape
     }
 
     // ---- RFC 8291 Web Push Encryption + RFC 8292 VAPID ----

@@ -12,6 +12,8 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
+import java.util.Arrays;
+import java.util.List;
 import java.util.stream.Collectors;
 
 /**
@@ -39,13 +41,8 @@ public class DatabaseInitializer {
             try (Connection conn = DriverManager.getConnection(DATABASE_URL, "SA", DatabaseConfig.password());
                  Statement stmt = conn.createStatement()) {
                 
-                // Split by semicolon and execute each statement
-                String[] statements = sql.split(";");
-                for (String statement : statements) {
-                    statement = statement.trim();
-                    if (!statement.isEmpty() && !statement.startsWith("--")) {
-                        stmt.execute(statement);
-                    }
+                for (String statement : statements(sql)) {
+                    stmt.execute(statement);
                 }
                 
                 System.out.println("✓ Lexicon media database schema initialized successfully");
@@ -56,5 +53,13 @@ public class DatabaseInitializer {
             e.printStackTrace();
             // Don't throw - let the application start anyway
         }
+    }
+
+    /** The single statements of a script. Comments go first: they may stand above a statement and contain semicolons. */
+    static List<String> statements(String sql) {
+        return Arrays.stream(sql.replaceAll("--[^\n]*", "").split(";"))
+                .map(String::trim)
+                .filter(statement -> !statement.isEmpty())
+                .toList();
     }
 }
