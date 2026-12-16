@@ -318,7 +318,7 @@ both are absent. See `.env.example` for the full list this module reads.
 | `UPLOAD_DIR` | `./uploads` | Directory for file uploads |
 | `CORS_ALLOWED_ORIGINS` / `CORS_ALLOWED_ORIGIN_PATTERNS` | see `.env.example` | Allowed browser origins (exact / wildcard) |
 | `LAN_HOST` / `PLAYIT_HOST` | _(unset)_ | When set, `http://<host>:*` is added to the CORS origin patterns automatically |
-| `LEXI_PORT` / `LEXI_BASE_URL` / `LEXI_TOOL_TOKEN` | `8765` / derived / _(none)_ | Voice relay to Lexi (`/api/voice`) |
+| `LEXI_TOOL_TOKEN` | _(none)_ | Token Lexi sends with its recordings (`/api/recorder`) |
 | `PUBLIC_BRIDGE_URL` | `https://voice.alex-dyakin.com` | Mumble Bridge base URL (avatar proxy) |
 | `PUBLIC_LEXICON_URL` | `https://api.alex-dyakin.com` | Used to compose the app-update download URL |
 
