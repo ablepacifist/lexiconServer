@@ -1,5 +1,6 @@
 package lexicon.logic;
 
+import com.fasterxml.jackson.databind.node.TextNode;
 import lexicon.data.INotificationDatabase;
 import lexicon.object.Notification;
 import lexicon.object.NotificationPrefs;
@@ -86,11 +87,13 @@ public class NotificationManager implements NotificationManagerService {
     private void deliverPush(Notification n) {
         if (Boolean.FALSE.equals(n.getDeliverPush())) return; // producer already routed push
         if (!pushService.isEnabled()) return;
+        // The type lets the Android app file the notification under the matching channel.
+        String typeData = n.getType() != null ? "{\"type\":" + TextNode.valueOf(n.getType()) + "}" : null;
         String payload = pushService.buildPayload(
                 n.getTitle(),
                 n.getBody(),
                 n.getLink() != null ? n.getLink() : "/lexicon-dashboard",
-                null);
+                typeData);
 
         if (n.getTargetUserId() != null) {
             NotificationPrefs prefs = db.getPrefs(n.getTargetUserId());
