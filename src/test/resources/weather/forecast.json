@@ -1,0 +1,134 @@
+{
+ "properties": {
+  "periods": [
+   {
+    "name": "Today",
+    "startTime": "2026-12-22T06:00:00-06:00",
+    "endTime": "2026-12-22T18:00:00-06:00",
+    "isDaytime": true,
+    "temperature": 43,
+    "temperatureUnit": "F",
+    "probabilityOfPrecipitation": {
+     "unitCode": "wmoUnit:percent",
+     "value": 27
+    },
+    "windSpeed": "0 to 10 mph",
+    "windDirection": "NNE",
+    "shortForecast": "Areas Of Drizzle",
+    "detailedForecast": "Areas of drizzle between 7am and 5pm. Cloudy. High near 43, with temperatures falling to around 40 in the afternoon. North northeast wind 0 to 10 mph. Chance of precipitation is 30%."
+   },
+   {
+    "name": "Tonight",
+    "startTime": "2026-12-22T18:00:00-06:00",
+    "endTime": "2026-12-23T06:00:00-06:00",
+    "isDaytime": false,
+    "temperature": 24,
+    "temperatureUnit": "F",
+    "probabilityOfPrecipitation": {
+     "unitCode": "wmoUnit:percent",
+     "value": 23
+    },
+    "windSpeed": "10 to 15 mph",
+    "windDirection": "NNW",
+    "shortForecast": "Cloudy then Slight Chance Light Snow",
+    "detailedForecast": "A slight chance of snow after 4am. Cloudy. Low around 24, with temperatures rising to around 28 overnight. North northwest wind 10 to 15 mph. Chance of precipitation is 20%. Little or no snow accumulation expected."
+   },
+   {
+    "name": "Wednesday",
+    "startTime": "2026-12-23T06:00:00-06:00",
+    "endTime": "2026-12-23T18:00:00-06:00",
+    "isDaytime": true,
+    "temperature": 27,
+    "temperatureUnit": "F",
+    "probabilityOfPrecipitation": {
+     "unitCode": "wmoUnit:percent",
+     "value": 99
+    },
+    "windSpeed": "15 to 20 mph",
+    "windDirection": "NNW",
+    "shortForecast": "Snow And Patchy Blowing Snow",
+    "detailedForecast": "Snow before 11am, then snow and patchy blowing snow. Cloudy. High near 27, with temperatures falling to around 24 in the afternoon. North northwest wind 15 to 20 mph, with gusts as high as 35 mph. Chance of precipitation is 100%. New snow accumulation of 3 to 5 inches possible."
+   },
+   {
+    "name": "Wednesday Night",
+    "startTime": "2026-12-23T18:00:00-06:00",
+    "endTime": "2026-12-24T06:00:00-06:00",
+    "isDaytime": false,
+    "temperature": 13,
+    "temperatureUnit": "F",
+    "probabilityOfPrecipitation": {
+     "unitCode": "wmoUnit:percent",
+     "value": 71
+    },
+    "windSpeed": "20 mph",
+    "windDirection": "NW",
+    "shortForecast": "Light Snow Likely And Patchy Blowing Snow",
+    "detailedForecast": "Snow likely before 7pm, then snow likely and patchy blowing snow. Mostly cloudy, with a low around 13. Northwest wind around 20 mph, with gusts as high as 40 mph. Chance of precipitation is 70%. New snow accumulation of around one inch possible."
+   },
+   {
+    "name": "Thursday",
+    "startTime": "2026-12-24T06:00:00-06:00",
+    "endTime": "2026-12-24T18:00:00-06:00",
+    "isDaytime": true,
+    "temperature": 19,
+    "temperatureUnit": "F",
+    "probabilityOfPrecipitation": {
+     "unitCode": "wmoUnit:percent",
+     "value": 23
+    },
+    "windSpeed": "15 to 20 mph",
+    "windDirection": "WNW",
+    "shortForecast": "Slight Chance Light Snow then Mostly Cloudy",
+    "detailedForecast": "A slight chance of snow before noon. Mostly cloudy, with a high near 19. West northwest wind 15 to 20 mph, with gusts as high as 35 mph. Chance of precipitation is 20%. New snow accumulation of less than half an inch possible."
+   },
+   {
+    "name": "Thursday Night",
+    "startTime": "2026-12-24T18:00:00-06:00",
+    "endTime": "2026-12-25T06:00:00-06:00",
+    "isDaytime": false,
+    "temperature": 9,
+    "temperatureUnit": "F",
+    "probabilityOfPrecipitation": {
+     "unitCode": "wmoUnit:percent",
+     "value": 1
+    },
+    "windSpeed": "5 to 10 mph",
+    "windDirection": "W",
+    "shortForecast": "Partly Cloudy",
+    "detailedForecast": "Partly cloudy. Low around 9, with temperatures rising to around 12 overnight. West wind 5 to 10 mph."
+   },
+   {
+    "name": "Christmas Day",
+    "startTime": "2026-12-25T06:00:00-06:00",
+    "endTime": "2026-12-25T18:00:00-06:00",
+    "isDaytime": true,
+    "temperature": 33,
+    "temperatureUnit": "F",
+    "probabilityOfPrecipitation": {
+     "unitCode": "wmoUnit:percent",
+     "value": 0
+    },
+    "windSpeed": "5 to 10 mph",
+    "windDirection": "SW",
+    "shortForecast": "Mostly Sunny",
+    "detailedForecast": "Mostly sunny, with a high near 33. Southwest wind 5 to 10 mph."
+   },
+   {
+    "name": "Friday Night",
+    "startTime": "2026-12-25T18:00:00-06:00",
+    "endTime": "2026-12-26T06:00:00-06:00",
+    "isDaytime": false,
+    "temperature": 21,
+    "temperatureUnit": "F",
+    "probabilityOfPrecipitation": {
+     "unitCode": "wmoUnit:percent",
+     "value": 1
+    },
+    "windSpeed": "5 mph",
+    "windDirection": "WSW",
+    "shortForecast": "Partly Cloudy",
+    "detailedForecast": "Partly cloudy, with a low around 21. West southwest wind around 5 mph."
+   }
+  ]
+ }
+}

@@ -1,0 +1,20 @@
+{
+ "features": [
+  {
+   "properties": {
+    "event": "Winter Storm Warning",
+    "headline": "Winter Storm Warning issued December 22 at 12:58AM CST until December 24 at 6:00AM CST by NWS Twin Cities/Chanhassen MN",
+    "severity": "Severe",
+    "description": "...HEAVY SNOW AND STRONG WINDS WILL IMPACT TRAVEL FROM WEDNESDAY\nMORNING INTO EARLY THURSDAY MORNING...\n\n.A Winter Storm Warning is in effect east of a line from Mankato to\nthe Twin Cities Metro and Rush City. A Winter Weather Advisory is in\neffect west of the warning to a line from New Ulm, to Hutchinson and\nLake Mille Lacs.\n\nRain, snow, and possibly some sleet will begin late tonight from Eau\nClaire to Ladysmith before turning  to all snow on Wednesday and\nspreading west. Snow may be heavy at times through the day before\nintensity decreases Wednesday evening. Snowfall totals of 5 to 8\ninches are likely in the Winter Storm Warning area by late Wednesday\nnight, with the highest amounts across western Wisconsin. Snow totals\nwill taper off to the west across Minnesota.\n\nAdditionally, northwest wind gusts of 35 to 40 mph are likely\nWednesday afternoon through Thursday, leading to travel impacts from\nblowing snow. The snow will be wet to start, but then will transition\nto a drier snow Wednesday night into early Thursday which will blow\naround.\n\n* WHAT...Heavy snow expected. Total snow accumulations between 5 and\n8 inches, with the lighter totals along I-35 and the heavier totals\nin western Wisconsin. Winds gusting as high as 40 mph.\n\n* WHERE...In Minnesota, Anoka, Chisago, Dakota, Hennepin, Ramsey,\nScott, Washington, and Goodhue Counties. In Wisconsin, Barron,\nPolk, Dunn, Pepin, Pierce, and St. Croix Counties.\n\n* WHEN...From 6 AM Wednesday to 6 AM CST Thursday.\n\n* IMPACTS...Travel could be very difficult. Areas of blowing snow\ncould significantly reduce visibility. The hazardous conditions\nwill impact the Wednesday morning and evening commutes.",
+    "instruction": "If you must travel, keep an extra flashlight, food, and water in your\nvehicle in case of an emergency. In Minnesota, call 5 1 1 or visit\n511mn.org for road conditions. In Wisconsin, call 5 1 1 or visit\n511wi.gov for road conditions.",
+    "sent": "2026-12-22T00:58:00-06:00",
+    "effective": "2026-12-22T00:58:00-06:00",
+    "onset": "2026-12-23T06:00:00-06:00",
+    "expires": "2026-12-22T15:00:00-06:00",
+    "ends": "2026-12-24T06:00:00-06:00",
+    "senderName": "NWS Twin Cities/Chanhassen MN",
+    "messageType": "Update"
+   }
+  }
+ ]
+}

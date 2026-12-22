@@ -13,6 +13,8 @@ public class NotificationPrefs {
     private boolean enableMention = true;
     private boolean enableMusic = false;
     private boolean enablePush = true;
+    // Null only in an update from a client that predates weather alerts: the saved value is then kept.
+    private Boolean enableWeatherAlert = true;
     private LocalDateTime lastReadAt;
 
     public NotificationPrefs() {}
@@ -35,6 +37,9 @@ public class NotificationPrefs {
     public boolean isEnablePush() { return enablePush; }
     public void setEnablePush(boolean enablePush) { this.enablePush = enablePush; }
 
+    public Boolean getEnableWeatherAlert() { return enableWeatherAlert; }
+    public void setEnableWeatherAlert(Boolean enableWeatherAlert) { this.enableWeatherAlert = enableWeatherAlert; }
+
     public LocalDateTime getLastReadAt() { return lastReadAt; }
     public void setLastReadAt(LocalDateTime lastReadAt) { this.lastReadAt = lastReadAt; }
 
@@ -48,6 +53,7 @@ public class NotificationPrefs {
             case "voice_join": return enableVoiceJoin;
             case "mention":    return enableMention;
             case "music":      return enableMusic;
+            case "weather_alert": return !Boolean.FALSE.equals(enableWeatherAlert);
             default:           return true;
         }
     }

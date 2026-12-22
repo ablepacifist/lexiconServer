@@ -1,0 +1,19 @@
+{
+ "features": [
+  {
+   "properties": {
+    "stationIdentifier": "KMSP"
+   }
+  },
+  {
+   "properties": {
+    "stationIdentifier": "KMIC"
+   }
+  },
+  {
+   "properties": {
+    "stationIdentifier": "KSTP"
+   }
+  }
+ ]
+}

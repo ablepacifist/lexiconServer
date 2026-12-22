@@ -143,6 +143,10 @@ public class NotificationManager implements NotificationManagerService {
 
     @Override
     public void updatePrefs(NotificationPrefs prefs) {
+        if (prefs.getEnableWeatherAlert() == null) {
+            // A client that doesn't know this switch yet must not reset it
+            prefs.setEnableWeatherAlert(db.getPrefs(prefs.getUserId()).getEnableWeatherAlert());
+        }
         db.updatePrefs(prefs);
     }
 
