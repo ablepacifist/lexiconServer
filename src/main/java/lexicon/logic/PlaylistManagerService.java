@@ -29,11 +29,4 @@ public interface PlaylistManagerService {
     boolean removeItemFromPlaylist(int playlistId, int mediaFileId, int userId);
 
     boolean reorderPlaylist(int playlistId, List<Integer> mediaFileIds, int userId);
-
-    PlaylistManager.ImportResult importYoutubePlaylist(String playlistUrl, int userId, String customPlaylistName,
-                                                       boolean isPublic, boolean mediaIsPublic);
-
-    PlaylistManager.ImportResult importYoutubePlaylist(String playlistUrl, int userId, String customPlaylistName,
-                                                       boolean isPublic, boolean mediaIsPublic, String mediaType,
-                                                       String downloadType, PlaylistManager.ImportProgressCallback callback);
 }

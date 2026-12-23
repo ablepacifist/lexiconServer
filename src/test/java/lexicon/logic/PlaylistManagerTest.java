@@ -24,6 +24,9 @@ class PlaylistManagerTest {
     private PlaylistManager playlistManager;
 
     @Autowired
+    private YoutubePlaylistImporter youtubePlaylistImporter;
+
+    @Autowired
     private IPlaylistDatabase playlistDatabase;
 
     @Autowired
@@ -323,7 +326,7 @@ class PlaylistManagerTest {
         org.mockito.Mockito.when(youtubeImportService.fetchPlaylistMetadata(invalidUrl))
                 .thenThrow(new IllegalStateException("Playlist does not exist"));
 
-        PlaylistManager.ImportResult result = playlistManager.importYoutubePlaylist(
+        YoutubePlaylistImporter.ImportResult result = youtubePlaylistImporter.importPlaylist(
             invalidUrl, TEST_USER_ID, null, true, false);
 
         assertFalse(result.success, "Import should fail for invalid URL");
@@ -347,7 +350,7 @@ class PlaylistManagerTest {
                 org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyBoolean(),
                 org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString())).thenReturn(testMediaId2);
 
-        PlaylistManager.ImportResult result = playlistManager.importYoutubePlaylist(url, TEST_USER_ID, "Test Import Playlist", true, false);
+        YoutubePlaylistImporter.ImportResult result = youtubePlaylistImporter.importPlaylist(url, TEST_USER_ID, "Test Import Playlist", true, false);
 
         assertTrue(result.success, "Import should succeed: " + result.errorMessage);
         assertTrue(result.playlistId > 0, "Should create playlist");
@@ -383,7 +386,7 @@ class PlaylistManagerTest {
                 org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString())).thenReturn(-1);
 
         // null name: use the detected one; private playlist, public media
-        PlaylistManager.ImportResult result = playlistManager.importYoutubePlaylist(url, TEST_USER_ID, null, false, true);
+        YoutubePlaylistImporter.ImportResult result = youtubePlaylistImporter.importPlaylist(url, TEST_USER_ID, null, false, true);
 
         assertTrue(result.success, "A failed track must not fail the whole import: " + result.errorMessage);
         assertEquals(2, result.totalTracks);
@@ -405,7 +408,7 @@ class PlaylistManagerTest {
     void testImportResult_defaultValues() {
         System.out.println("\n=== Test: ImportResult Default Values ===");
         
-        PlaylistManager.ImportResult result = new PlaylistManager.ImportResult();
+        YoutubePlaylistImporter.ImportResult result = new YoutubePlaylistImporter.ImportResult();
         
         assertFalse(result.success, "Default success should be false");
         assertEquals(-1, result.playlistId, "Default playlist ID should be -1");

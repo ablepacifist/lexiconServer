@@ -1,7 +1,7 @@
 package lexicon.api;
 
-import lexicon.logic.PlaylistManager;
 import lexicon.logic.PlaylistManagerService;
+import lexicon.logic.YoutubePlaylistImporter;
 import lexicon.object.Playlist;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +30,9 @@ public class PlaylistController {
     @Autowired
     @Qualifier("applicationTaskExecutor")
     private TaskExecutor taskExecutor;
+
+    @Autowired
+    private YoutubePlaylistImporter youtubePlaylistImporter;
 
     private final Map<String, SseEmitter> playlistImportEmitters = new ConcurrentHashMap<>();
     
@@ -308,7 +311,7 @@ public class PlaylistController {
                         sendProgress(emitter, "Starting playlist import...", 0, 0, 0, 0);
                     }
                     
-                    PlaylistManager.ImportResult result = playlistManager.importYoutubePlaylist(
+                    YoutubePlaylistImporter.ImportResult result = youtubePlaylistImporter.importPlaylist(
                         playlistUrl, userId, playlistName, isPublic, mediaIsPublic, mediaType, downloadType,
                         (message, total, successful, failed) -> {
                             SseEmitter progressEmitter = playlistImportEmitters.get(importId);
@@ -401,7 +404,7 @@ public class PlaylistController {
         }
     }
     
-    private void sendCompletion(SseEmitter emitter, PlaylistManager.ImportResult result) {
+    private void sendCompletion(SseEmitter emitter, YoutubePlaylistImporter.ImportResult result) {
         try {
             Map<String, Object> completion = new java.util.HashMap<>();
             completion.put("type", "completed");

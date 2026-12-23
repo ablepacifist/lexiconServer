@@ -1,5 +1,6 @@
 package lexicon.api;
 
+import lexicon.service.LiveStreamBroadcaster;
 import lexicon.service.LiveStreamService;
 import lexicon.object.LiveStreamQueue;
 import lexicon.object.LiveStreamState;
@@ -27,6 +28,9 @@ public class LiveStreamController {
 
     @Autowired
     private LiveStreamService liveStreamService;
+
+    @Autowired
+    private LiveStreamBroadcaster broadcaster;
 
     @GetMapping("/state")
     public ResponseEntity<Map<String, Object>> getState(
@@ -222,7 +226,7 @@ public class LiveStreamController {
         SseEmitter emitter = new SseEmitter(1800000L);
         
         try {
-            liveStreamService.registerEmitter(channel, emitter);
+            broadcaster.registerEmitter(channel, emitter);
             
             // Heartbeat
             emitter.send(SseEmitter.event()
@@ -246,15 +250,15 @@ public class LiveStreamController {
                     .name("init")
                     .data(initialData));
             
-            emitter.onCompletion(() -> liveStreamService.unregisterEmitter(channel, emitter));
+            emitter.onCompletion(() -> broadcaster.unregisterEmitter(channel, emitter));
             emitter.onTimeout(() -> {
-                liveStreamService.unregisterEmitter(channel, emitter);
+                broadcaster.unregisterEmitter(channel, emitter);
                 emitter.complete();
             });
-            emitter.onError((e) -> liveStreamService.unregisterEmitter(channel, emitter));
-            
+            emitter.onError((e) -> broadcaster.unregisterEmitter(channel, emitter));
+
         } catch (Exception e) {
-            liveStreamService.unregisterEmitter(channel, emitter);
+            broadcaster.unregisterEmitter(channel, emitter);
             emitter.completeWithError(e);
         }
         
