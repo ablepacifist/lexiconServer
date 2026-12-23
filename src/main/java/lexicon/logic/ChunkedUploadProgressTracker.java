@@ -1,6 +1,8 @@
 package lexicon.logic;
 
 import lexicon.object.ChunkedUpload;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -13,7 +15,9 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Component
 public class ChunkedUploadProgressTracker {
-    
+
+    private static final Logger log = LoggerFactory.getLogger(ChunkedUploadProgressTracker.class);
+
     private final Map<String, ChunkedUploadProgress> progressMap = new ConcurrentHashMap<>();
     private final Map<String, SseEmitter> emitters = new ConcurrentHashMap<>();
     
@@ -124,7 +128,7 @@ public class ChunkedUploadProgressTracker {
                     .name("chunked-upload-progress")
                     .data(progress));
             } catch (IOException e) {
-                System.err.println("Error sending chunked upload SSE update: " + e.getMessage());
+                log.warn("Error sending chunked upload SSE update: {}", e.getMessage());
                 emitters.remove(uploadId);
             }
         }

@@ -4,6 +4,8 @@ import lexicon.data.ILiveStreamDatabase;
 import lexicon.data.IMediaDatabase;
 import lexicon.data.IPlaylistDatabase;
 import lexicon.object.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -27,7 +29,9 @@ import java.util.stream.Collectors;
  */
 @Service
 public class LiveStreamService {
-    
+
+    private static final Logger log = LoggerFactory.getLogger(LiveStreamService.class);
+
     @Autowired
     private ILiveStreamDatabase liveStreamDb;
     
@@ -68,20 +72,19 @@ public class LiveStreamService {
         // Run initialization in background thread
         new Thread(() -> {
             try {
-                System.out.println("Initializing live stream channels...");
+                log.info("Initializing live stream channels...");
                 for (String channel : new String[]{"music", "video"}) {
                     LiveStreamState state = liveStreamDb.getStreamState(channel);
                     if (state.getCurrentMediaId() == 0) {
-                        System.out.println("No media playing on " + channel + " channel, selecting first...");
+                        log.info("No media playing on {} channel, selecting first...", channel);
                         selectAndPlayNextMediaFast(channel);
-                        System.out.println(channel + " channel initialized");
+                        log.info("{} channel initialized", channel);
                     } else {
-                        System.out.println(channel + " channel already has media ID: " + state.getCurrentMediaId());
+                        log.info("{} channel already has media ID: {}", channel, state.getCurrentMediaId());
                     }
                 }
             } catch (Exception e) {
-                System.err.println("Error initializing streams: " + e.getMessage());
-                e.printStackTrace();
+                log.error("Error initializing streams", e);
             }
         }, "LiveStream-Init").start();
     }
@@ -94,6 +97,19 @@ public class LiveStreamService {
     
     public List<LiveStreamQueue> getQueue(String channel) {
         return liveStreamDb.getQueueItemsLightweight(channel);
+    }
+
+    public List<LiveStreamQueue> getQueueWindow(String channel, int windowSize) {
+        List<LiveStreamQueue> full = getQueue(channel);
+        if (full == null || full.isEmpty()) return List.of();
+        int playingIndex = 0;
+        for (int i = 0; i < full.size(); i++) {
+            if (full.get(i).getStatus() == LiveStreamQueue.QueueStatus.PLAYING) {
+                playingIndex = i;
+                break;
+            }
+        }
+        return full.subList(playingIndex, Math.min(full.size(), playingIndex + windowSize));
     }
     
     public LiveStreamQueue addToQueue(String channel, int userId, int mediaFileId) {
@@ -196,11 +212,11 @@ public class LiveStreamService {
     
     public boolean voteSkip(String channel, int userId) {
         long start = System.currentTimeMillis();
-        System.out.println("[SKIP:" + channel + "] Starting skip vote for user " + userId);
+        log.info("[SKIP:{}] Starting skip vote for user {}", channel, userId);
         
         Integer currentQueueId = liveStreamDb.getCurrentPlayingQueueId(channel);
         if (currentQueueId == null) {
-            System.out.println("[SKIP:" + channel + "] No currently playing item");
+            log.info("[SKIP:{}] No currently playing item", channel);
             return false;
         }
         
@@ -216,7 +232,7 @@ public class LiveStreamService {
             skipToNextFast(channel, currentQueueId);
             broadcastStateChange(channel);
             broadcastQueueChange(channel);
-            System.out.println("[SKIP:" + channel + "] Total time: " + (System.currentTimeMillis() - start) + "ms");
+            log.info("[SKIP:{}] Total time: {}ms", channel, System.currentTimeMillis() - start);
             return true;
         }
         
@@ -240,11 +256,11 @@ public class LiveStreamService {
             Long lastTime = lastMediaEndedTime.get(channel);
             
             if (lastTime != null && now - lastTime < 3000) {
-                System.out.println("[MEDIA_ENDED:" + channel + "] Ignoring duplicate call (within 3s)");
+                log.info("[MEDIA_ENDED:{}] Ignoring duplicate call (within 3s)", channel);
                 return;
             }
             
-            System.out.println("[MEDIA_ENDED:" + channel + "] Media ended, advancing...");
+            log.info("[MEDIA_ENDED:{}] Media ended, advancing...", channel);
             
             Integer currentQueueId = liveStreamDb.getCurrentPlayingQueueId(channel);
             if (currentQueueId != null) {
@@ -319,7 +335,7 @@ public class LiveStreamService {
                     ? media.getTitle() : media.getOriginalFilename();
             notificationService.notifyNowPlaying(title, "/music-stream");
         } catch (Exception e) {
-            System.err.println("Failed to send now-playing notification: " + e.getMessage());
+            log.error("Failed to send now-playing notification: {}", e.getMessage());
         }
     }
     
@@ -366,10 +382,10 @@ public class LiveStreamService {
             
             channelMediaCache.put(channel, eligibleMedia);
             channelCacheTime.put(channel, System.currentTimeMillis());
-            System.out.println("Media cache rebuilt for " + channel + ": " + eligibleMedia.size() + " items");
+            log.info("Media cache rebuilt for {}: {} items", channel, eligibleMedia.size());
             
         } catch (Exception e) {
-            System.err.println("Error building media cache for " + channel + ": " + e.getMessage());
+            log.error("Error building media cache for {}: {}", channel, e.getMessage());
             List<MediaFile> stale = channelMediaCache.get(channel);
             if (stale != null) {
                 return stale;
@@ -383,7 +399,7 @@ public class LiveStreamService {
         try {
             return playlistDb.isMediaInAnyPublicPlaylist(mediaFileId);
         } catch (Exception e) {
-            System.err.println("Error checking public playlists: " + e.getMessage());
+            log.error("Error checking public playlists: {}", e.getMessage());
         }
         return false;
     }
@@ -489,7 +505,7 @@ public class LiveStreamService {
                 
                 sendUpdateToClients(channel, "state-update", stateData);
             } catch (Exception e) {
-                System.err.println("Error broadcasting state change for " + channel + ": " + e.getMessage());
+                log.error("Error broadcasting state change for {}: {}", channel, e.getMessage());
             }
         });
     }
@@ -516,7 +532,7 @@ public class LiveStreamService {
                 
                 sendUpdateToClients(channel, "queue-update", minimalQueue);
             } catch (Exception e) {
-                System.err.println("Error broadcasting queue change for " + channel + ": " + e.getMessage());
+                log.error("Error broadcasting queue change for {}: {}", channel, e.getMessage());
             }
         });
     }

@@ -4,6 +4,8 @@ import lexicon.object.MediaFile;
 import lexicon.object.MediaType;
 import lexicon.object.PlaybackPosition;
 import lexicon.utils.DatabaseConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Repository;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
@@ -20,6 +22,7 @@ import java.io.InputStream;
 @Repository
 public class HSQLMediaDatabase implements IMediaDatabase {
 
+    private static final Logger log = LoggerFactory.getLogger(HSQLMediaDatabase.class);
     private final String DATABASE_URL = DatabaseConfig.url();
     private final HikariDataSource dataSource;
     
@@ -61,7 +64,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 return 1;
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
             return 1;
         }
     }
@@ -87,7 +90,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 stmt.executeUpdate();
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
             throw new RuntimeException("Failed to add media file: " + e.getMessage(), e);
         }
     }
@@ -105,7 +108,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return null;
     }
@@ -124,7 +127,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return files;
     }
@@ -139,7 +142,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 files.add(mapResultSetToMediaFile(rs));
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return files;
     }
@@ -154,7 +157,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 return rs.next() ? rs.getInt(1) : 0;
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
             // Unknown: report it as shared, so the caller keeps the file rather than risk another row's data.
             return Integer.MAX_VALUE;
         }
@@ -172,7 +175,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return files;
     }
@@ -193,7 +196,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return files;
     }
@@ -216,7 +219,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 stmt.executeUpdate();
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
     }
     
@@ -237,7 +240,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 stmt.executeUpdate();
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
     }
     
@@ -255,7 +258,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return files;
     }
@@ -270,7 +273,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 stmt.executeUpdate();
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
             throw new RuntimeException("Failed to store file data: " + e.getMessage(), e);
         }
     }
@@ -285,7 +288,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 stmt.executeUpdate();
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
             throw new RuntimeException("Failed to store file data (streaming): " + e.getMessage(), e);
         }
     }
@@ -303,7 +306,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return null;
     }
@@ -317,7 +320,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 stmt.executeUpdate();
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
     }
     
@@ -403,16 +406,16 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 try {
                     conn.rollback();  // Rollback on error
                 } catch (SQLException rollbackEx) {
-                    rollbackEx.printStackTrace();
+                    log.error("Rollback failed", rollbackEx);
                 }
             }
-            e.printStackTrace();
+            log.error("Database error", e);
         } finally {
             if (conn != null) {
                 try {
                     conn.close();
                 } catch (SQLException closeEx) {
-                    closeEx.printStackTrace();
+                    log.error("Close failed", closeEx);
                 }
             }
         }
@@ -445,7 +448,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return null;
     }
@@ -477,7 +480,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return positions;
     }
@@ -492,7 +495,7 @@ public class HSQLMediaDatabase implements IMediaDatabase {
                 stmt.executeUpdate();
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
     }
 }

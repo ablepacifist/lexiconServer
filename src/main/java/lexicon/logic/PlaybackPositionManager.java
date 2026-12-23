@@ -2,6 +2,8 @@ package lexicon.logic;
 
 import lexicon.data.IMediaDatabase;
 import lexicon.object.PlaybackPosition;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -12,8 +14,10 @@ import java.util.List;
  * Handles saving, retrieving, and managing user progress in audiobooks/media
  */
 @Component
-public class PlaybackPositionManager {
-    
+public class PlaybackPositionManager implements PlaybackPositionManagerService {
+
+    private static final Logger log = LoggerFactory.getLogger(PlaybackPositionManager.class);
+
     private final IMediaDatabase mediaDatabase;
     
     @Autowired
@@ -42,11 +46,11 @@ public class PlaybackPositionManager {
             mediaDatabase.savePlaybackPosition(playbackPosition);
             return true;
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("Failed to save playback position for user {} media {}", userId, mediaFileId, e);
             return false;
         }
     }
-    
+
     /**
      * Get a user's playback position for a specific media file
      * @param userId The user ID
@@ -57,7 +61,7 @@ public class PlaybackPositionManager {
         try {
             return mediaDatabase.getPlaybackPosition(userId, mediaFileId);
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("Failed to get playback position for user {} media {}", userId, mediaFileId, e);
             return null;
         }
     }
@@ -71,7 +75,7 @@ public class PlaybackPositionManager {
         try {
             return mediaDatabase.getUserPlaybackPositions(userId);
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("Failed to get playback positions for user {}", userId, e);
             return List.of();
         }
     }
@@ -87,11 +91,11 @@ public class PlaybackPositionManager {
             mediaDatabase.deletePlaybackPosition(userId, mediaFileId);
             return true;
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("Failed to delete playback position for user {} media {}", userId, mediaFileId, e);
             return false;
         }
     }
-    
+
     /**
      * Check if a position should be marked as completed
      * Position is considered completed if within 30 seconds of the end

@@ -1,6 +1,8 @@
 package lexicon.service;
 
 import lexicon.utils.UrlSafety;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Value;
 import java.io.*;
@@ -11,6 +13,8 @@ import java.util.concurrent.*;
 
 @Service
 public class YtDlpService {
+
+    private static final Logger log = LoggerFactory.getLogger(YtDlpService.class);
 
     @Value("${ytdlp.cookies.path:cookies.txt}")
     private String cookiesPath = "cookies.txt"; // Spring overrides this from ytdlp.cookies.path; keep a safe default for direct construction
@@ -162,7 +166,7 @@ public class YtDlpService {
                 stop(process);
                 reader.join(OUTPUT_DRAIN_MILLIS);
                 deletePartialFiles(outputDirectory, filenameBase);
-                System.err.println("yt-dlp timed out downloading " + url);
+                log.error("yt-dlp timed out downloading {}", url);
                 return new DownloadResult(false, null, null, null,
                         "That link took longer than " + downloadTimeout.toMinutes()
                                 + " minutes to download, so it was stopped.");
@@ -195,13 +199,13 @@ public class YtDlpService {
             
         } catch (IOException e) {
             // The message goes to the user; the detail (paths, OS errors) stays in the log.
-            System.err.println("yt-dlp could not run for " + url + ": " + e);
+            log.error("yt-dlp could not run for {}: {}", url, e.toString());
             return new DownloadResult(false, null, null, null, "The server could not run the downloader.");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new DownloadResult(false, null, null, null, "Download interrupted");
         } catch (Exception e) {
-            System.err.println("yt-dlp download of " + url + " failed: " + e);
+            log.error("yt-dlp download of {} failed", url, e);
             return new DownloadResult(false, null, null, null, "Something went wrong downloading that link.");
         }
     }
@@ -212,7 +216,7 @@ public class YtDlpService {
             String line;
             while ((line = reader.readLine()) != null) {
                 output.append(line).append("\n");
-                System.out.println("yt-dlp: " + line);
+                log.debug("yt-dlp: {}", line);
             }
         } catch (IOException e) {
             // The stream closes under us when a timed-out yt-dlp is killed; nothing to report.
@@ -231,7 +235,7 @@ public class YtDlpService {
         if (leftovers == null) return;
         for (File leftover : leftovers) {
             if (!leftover.delete()) {
-                System.err.println("Could not delete the partial download " + leftover);
+                log.warn("Could not delete the partial download {}", leftover);
             }
         }
     }

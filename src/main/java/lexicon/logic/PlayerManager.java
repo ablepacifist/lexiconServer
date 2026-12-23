@@ -2,6 +2,8 @@ package lexicon.logic;
 
 import lexicon.data.ILexiconDatabase;
 import lexicon.object.Player;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -16,7 +18,9 @@ import java.util.Collection;
  */
 @Service
 public class PlayerManager implements PlayerManagerService {
-    
+
+    private static final Logger log = LoggerFactory.getLogger(PlayerManager.class);
+
     private final ILexiconDatabase database;
     private final BCryptPasswordEncoder passwordEncoder;
     
@@ -97,7 +101,7 @@ public class PlayerManager implements PlayerManagerService {
 
         String upgraded = passwordEncoder.encode(password);
         database.updatePlayerPassword(player.getId(), upgraded);
-        System.out.println("Upgraded stored password to a BCrypt hash for player id " + player.getId());
+        log.info("Upgraded stored password to a BCrypt hash for player id {}", player.getId());
         return recordLogin(new Player(player.getId(), player.getUsername(), upgraded, player.getLevel(),
                 player.getEmail(), player.getDisplayName(), player.getRegistrationDate(), player.getLastLoginDate()));
     }
@@ -108,7 +112,7 @@ public class PlayerManager implements PlayerManagerService {
         try {
             database.updatePlayerLastLogin(player.getId(), now);
         } catch (Exception e) {
-            System.err.println("Could not record last login for player id " + player.getId() + ": " + e.getMessage());
+            log.warn("Could not record last login for player id {}: {}", player.getId(), e.getMessage());
         }
         return new Player(player.getId(), player.getUsername(), player.getPassword(), player.getLevel(),
                 player.getEmail(), player.getDisplayName(), player.getRegistrationDate(), now);

@@ -232,21 +232,8 @@ public class LiveStreamController {
             // Initial state
             LiveStreamState state = liveStreamService.getStreamState(channel);
             List<LiveStreamQueue> fullQueue = liveStreamService.getQueue(channel);
-            
-            List<LiveStreamQueue> minimalQueue = new ArrayList<>();
-            if (fullQueue != null && !fullQueue.isEmpty()) {
-                int playingIndex = -1;
-                for (int i = 0; i < fullQueue.size(); i++) {
-                    if (fullQueue.get(i).getStatus() == LiveStreamQueue.QueueStatus.PLAYING) {
-                        playingIndex = i;
-                        break;
-                    }
-                }
-                int startIdx = Math.max(0, playingIndex == -1 ? 0 : playingIndex);
-                int endIdx = Math.min(fullQueue.size(), startIdx + 6);
-                minimalQueue = fullQueue.subList(startIdx, endIdx);
-            }
-            
+            List<LiveStreamQueue> minimalQueue = liveStreamService.getQueueWindow(channel, 6);
+
             Map<String, Object> initialData = new HashMap<>();
             initialData.put("type", "init");
             initialData.put("channel", channel);

@@ -2,6 +2,8 @@ package lexicon.logic;
 
 import lexicon.data.IMobileTokenDatabase;
 import lexicon.object.MobileToken;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -17,6 +19,8 @@ import java.util.Base64;
  */
 @Service
 public class MobileTokenManager implements MobileTokenService {
+
+    private static final Logger log = LoggerFactory.getLogger(MobileTokenManager.class);
 
     private static final int TOKEN_VALIDITY_DAYS = 90;
 
@@ -88,7 +92,7 @@ public class MobileTokenManager implements MobileTokenService {
     public void cleanupExpiredTokens() {
         int deleted = database.deleteExpired();
         if (deleted > 0) {
-            System.out.println("Cleaned up " + deleted + " expired mobile tokens");
+            log.info("Cleaned up {} expired mobile tokens", deleted);
         }
     }
 

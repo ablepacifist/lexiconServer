@@ -3,6 +3,8 @@ package lexicon.service;
 import lexicon.config.StorageProperties;
 import lexicon.object.MediaFile;
 import lexicon.object.MediaType;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -20,7 +22,9 @@ import java.util.*;
  */
 @Service
 public class OptimizedFileStorageService {
-    
+
+    private static final Logger log = LoggerFactory.getLogger(OptimizedFileStorageService.class);
+
     @Autowired
     private StorageProperties storageProperties;
 
@@ -160,7 +164,7 @@ public class OptimizedFileStorageService {
             try {
                 drives = wslDiskUsageService.listPhysicalDriveVolumes();
             } catch (IOException e) {
-                System.err.println("Could not read drive usage from WSL: " + e.getMessage());
+                log.warn("Could not read drive usage from WSL: {}", e.getMessage());
             }
         }
         for (Volume v : all) {
@@ -207,11 +211,11 @@ public class OptimizedFileStorageService {
             if (marked == null) {
                 unmarked.add(i);
             } else if (byId.containsKey(marked)) {
-                System.err.println("Two storage drives claim volume " + marked + "; ignoring " + root);
+                log.warn("Two storage drives claim volume {}; ignoring {}", marked, root);
             } else {
                 if (marked != i + 1) {
-                    System.err.println("Storage drive " + root + " is volume " + marked
-                            + " by its marker, not " + (i + 1) + " by its place in the configuration; using the marker.");
+                    log.warn("Storage drive {} is volume {} by its marker, not {} by its place in the configuration; using the marker.",
+                            root, marked, i + 1);
                 }
                 byId.put(marked, root);
             }
@@ -219,8 +223,8 @@ public class OptimizedFileStorageService {
         for (int i : unmarked) {
             int id = i + 1;
             if (byId.containsKey(id)) {
-                System.err.println("Storage drive " + roots.get(i) + " has no marker and volume " + id
-                        + " is taken; leaving it unused.");
+                log.warn("Storage drive {} has no marker and volume {} is taken; leaving it unused.",
+                        roots.get(i), id);
                 continue;
             }
             byId.put(id, roots.get(i));
@@ -238,7 +242,7 @@ public class OptimizedFileStorageService {
         try {
             return Integer.parseInt(Files.readString(marker).trim());
         } catch (IOException | NumberFormatException e) {
-            System.err.println("Unreadable storage marker " + marker + ": " + e.getMessage());
+            log.warn("Unreadable storage marker {}: {}", marker, e.getMessage());
             return null;
         }
     }
@@ -247,7 +251,7 @@ public class OptimizedFileStorageService {
         try {
             Files.writeString(root.resolve(VOLUME_MARKER), id + System.lineSeparator());
         } catch (IOException e) {
-            System.err.println("Could not write storage marker in " + root + ": " + e.getMessage());
+            log.warn("Could not write storage marker in {}: {}", root, e.getMessage());
         }
     }
 
@@ -346,7 +350,7 @@ public class OptimizedFileStorageService {
                 });
             } catch (IOException e) {
                 if (failure == null) failure = e; else failure.addSuppressed(e);
-                System.err.println("Could not save " + cleanName + extension + " to " + volume.root() + ": " + e.getMessage());
+                log.error("Could not save {}{} to {}: {}", cleanName, extension, volume.root(), e.getMessage());
             }
         }
         throw failure;
@@ -356,7 +360,7 @@ public class OptimizedFileStorageService {
         try {
             Files.deleteIfExists(file);
         } catch (IOException e) {
-            System.err.println("Could not delete the partly written file " + file + ": " + e.getMessage());
+            log.warn("Could not delete the partly written file {}: {}", file, e.getMessage());
         }
     }
 
@@ -488,13 +492,13 @@ public class OptimizedFileStorageService {
             if (process.exitValue() != 0) {
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(process.getInputStream()))) {
-                    System.err.println("Hard link failed: " + reader.lines().collect(java.util.stream.Collectors.joining(" ")));
+                    log.error("Hard link failed: {}", reader.lines().collect(java.util.stream.Collectors.joining(" ")));
                 }
                 return false;
             }
             return Files.exists(target);
         } catch (IOException e) {
-            System.err.println("Could not run wsl.exe to hard link: " + e.getMessage());
+            log.error("Could not run wsl.exe to hard link: {}", e.getMessage());
             return false;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -571,7 +575,7 @@ public class OptimizedFileStorageService {
             Files.delete(target);
             return size;
         } catch (IOException e) {
-            System.err.println("Failed to delete stored file: " + relativePath + " - " + e.getMessage());
+            log.error("Failed to delete stored file: {} - {}", relativePath, e.getMessage());
             return -1;
         }
     }
@@ -584,7 +588,7 @@ public class OptimizedFileStorageService {
             Path fullPath = resolveStoredPath(relativePath);
             return Files.deleteIfExists(fullPath);
         } catch (IOException e) {
-            System.err.println("Failed to delete file: " + relativePath + " - " + e.getMessage());
+            log.error("Failed to delete file: {} - {}", relativePath, e.getMessage());
             return false;
         }
     }

@@ -1,5 +1,7 @@
 package lexicon.api;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
@@ -32,6 +34,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class RememberMeSessionFilter extends OncePerRequestFilter {
 
+    private static final Logger log = LoggerFactory.getLogger(RememberMeSessionFilter.class);
     static final String COOKIE_NAME = "remember-me";
     private static final int COOKIE_MAX_AGE = 30 * 24 * 60 * 60;
     private static final long REUSE_WINDOW_MS = 20_000;
@@ -57,7 +60,7 @@ public class RememberMeSessionFilter extends OncePerRequestFilter {
                 try {
                     restore(rawToken, request, response);
                 } catch (Exception e) {
-                    System.err.println("Remember-me restore error: " + e.getMessage());
+                    log.warn("Remember-me restore error: {}", e.getMessage());
                 }
             }
         }

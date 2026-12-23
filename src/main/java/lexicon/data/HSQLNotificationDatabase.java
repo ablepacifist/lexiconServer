@@ -3,6 +3,8 @@ package lexicon.data;
 import lexicon.object.Notification;
 import lexicon.object.NotificationPrefs;
 import lexicon.utils.DatabaseConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Repository;
 
 import jakarta.annotation.PostConstruct;
@@ -18,6 +20,8 @@ import java.util.List;
  */
 @Repository
 public class HSQLNotificationDatabase implements INotificationDatabase {
+
+    private static final Logger log = LoggerFactory.getLogger(HSQLNotificationDatabase.class);
 
     private static final LocalDateTime EPOCH = LocalDateTime.of(1970, 1, 1, 0, 0);
 
@@ -62,9 +66,9 @@ public class HSQLNotificationDatabase implements INotificationDatabase {
             } catch (SQLException columnAlreadyThere) {
                 // Added on an earlier start
             }
-            System.out.println("✓ Notification tables initialized");
+            log.info("Notification tables initialized");
         } catch (SQLException e) {
-            System.err.println("⚠ Could not initialize notification tables: " + e.getMessage());
+            log.warn("Could not initialize notification tables: {}", e.getMessage());
         }
     }
 
@@ -90,7 +94,7 @@ public class HSQLNotificationDatabase implements INotificationDatabase {
                 if (keys.next()) return keys.getLong(1);
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
             throw new RuntimeException("Failed to insert notification: " + e.getMessage(), e);
         }
         return -1;
@@ -116,7 +120,7 @@ public class HSQLNotificationDatabase implements INotificationDatabase {
                 while (rs.next()) out.add(map(rs));
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return out;
     }
@@ -136,7 +140,7 @@ public class HSQLNotificationDatabase implements INotificationDatabase {
                 if (rs.next()) return rs.getInt(1);
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return 0;
     }
@@ -151,7 +155,7 @@ public class HSQLNotificationDatabase implements INotificationDatabase {
                 if (rs.next()) return mapPrefs(rs);
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         // No row yet — create defaults and return them.
         NotificationPrefs defaults = new NotificationPrefs();
@@ -194,7 +198,7 @@ public class HSQLNotificationDatabase implements INotificationDatabase {
             stmt.setInt(7, prefs.getUserId());
             stmt.executeUpdate();
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
     }
 
@@ -208,7 +212,7 @@ public class HSQLNotificationDatabase implements INotificationDatabase {
             stmt.setInt(2, userId);
             stmt.executeUpdate();
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
     }
 
@@ -231,7 +235,7 @@ public class HSQLNotificationDatabase implements INotificationDatabase {
                 while (rs.next()) out.add(mapPrefs(rs));
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return out;
     }

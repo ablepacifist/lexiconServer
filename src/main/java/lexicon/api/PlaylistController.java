@@ -1,7 +1,10 @@
 package lexicon.api;
 
 import lexicon.logic.PlaylistManager;
+import lexicon.logic.PlaylistManagerService;
 import lexicon.object.Playlist;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -11,16 +14,23 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.beans.factory.annotation.Qualifier;
 
 @RestController
 @RequestMapping("/api/playlists")
 @CrossOrigin(origins = "*")
 public class PlaylistController {
-    
+
+    private static final Logger log = LoggerFactory.getLogger(PlaylistController.class);
+
     @Autowired
-    private PlaylistManager playlistManager;
-    
-    // Store SSE emitters for playlist import progress
+    private PlaylistManagerService playlistManager;
+
+    @Autowired
+    @Qualifier("applicationTaskExecutor")
+    private TaskExecutor taskExecutor;
+
     private final Map<String, SseEmitter> playlistImportEmitters = new ConcurrentHashMap<>();
     
     /**
@@ -38,66 +48,18 @@ public class PlaylistController {
         try {
             playlist.setCreatedBy(userId);
             int playlistId = playlistManager.createPlaylist(playlist);
-            
+
             if (playlistId > 0) {
                 playlist.setId(playlistId);
-                
-                // Add media files if provided
-                if (playlist.getMediaFileIds() != null && !playlist.getMediaFileIds().isEmpty()) {
-                    System.out.println("Adding " + playlist.getMediaFileIds().size() + " items to playlist " + playlistId);
-                    for (Integer mediaFileId : playlist.getMediaFileIds()) {
-                        System.out.println("  Adding media file " + mediaFileId);
-                        boolean added = playlistManager.addItemToPlaylist(playlistId, mediaFileId, userId);
-                        System.out.println("  Result: " + added);
-                    }
-                } else {
-                    System.out.println("No mediaFileIds provided for playlist " + playlistId);
-                }
-                
                 return ResponseEntity.ok(playlist);
             } else {
                 return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Failed to create playlist");
             }
         } catch (IllegalArgumentException e) {
-            System.err.println("Playlist creation validation error: " + e.getMessage());
-            e.printStackTrace();
             return ResponseEntity.badRequest().body(e.getMessage());
         } catch (Exception e) {
-            System.err.println("Playlist creation error: " + e.getMessage());
-            e.printStackTrace();
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body("Error creating playlist: " + e.getMessage());
-        }
-    }
-    
-    /**
-     * Get playlists by query parameter (alternative endpoint)
-     * Supports GET /api/playlists?userId=X
-     */
-    @GetMapping
-    public ResponseEntity<?> getPlaylistsByUserId(@RequestParam(value = "userId", required = false) Integer userId) {
-        if (userId == null) {
-            // If no userId provided, return public playlists
-            try {
-                List<Playlist> playlists = playlistManager.getPublicPlaylists();
-                return ResponseEntity.ok(playlists);
-            } catch (Exception e) {
-                System.err.println("Error fetching public playlists: " + e.getMessage());
-                e.printStackTrace();
-                return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body("Error fetching public playlists: " + e.getMessage());
-            }
-        }
-        
-        // Return user's playlists
-        try {
-            List<Playlist> playlists = playlistManager.getPlaylistsByUser(userId);
-            return ResponseEntity.ok(playlists);
-        } catch (Exception e) {
-            System.err.println("Error fetching user playlists: " + e.getMessage());
-            e.printStackTrace();
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body("Error fetching playlists: " + e.getMessage());
         }
     }
     
@@ -115,8 +77,7 @@ public class PlaylistController {
             List<Playlist> playlists = playlistManager.getPlaylistsByUser(userId);
             return ResponseEntity.ok(playlists);
         } catch (Exception e) {
-            System.err.println("Error fetching user playlists: " + e.getMessage());
-            e.printStackTrace();
+            log.error("Error fetching user playlists", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body("Error fetching playlists: " + e.getMessage());
         }
@@ -129,16 +90,8 @@ public class PlaylistController {
     public ResponseEntity<?> getPublicPlaylists(
             @RequestParam(value = "mediaType", required = false) String mediaType) {
         try {
-            List<Playlist> playlists = playlistManager.getPublicPlaylists();
-            if (mediaType != null && !mediaType.isEmpty()) {
-                playlists = playlists.stream()
-                    .filter(p -> p.getMediaType() != null && mediaType.equalsIgnoreCase(p.getMediaType().name()))
-                    .collect(java.util.stream.Collectors.toList());
-            }
-            return ResponseEntity.ok(playlists);
+            return ResponseEntity.ok(playlistManager.getPublicPlaylists(mediaType));
         } catch (Exception e) {
-            System.err.println("Error fetching public playlists: " + e.getMessage());
-            e.printStackTrace();
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body("Error fetching public playlists: " + e.getMessage());
         }
@@ -158,8 +111,7 @@ public class PlaylistController {
             
             return ResponseEntity.ok(playlist);
         } catch (Exception e) {
-            System.err.println("Error fetching playlist " + id + ": " + e.getMessage());
-            e.printStackTrace();
+            log.error("Error fetching playlist {}", id, e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body("Error fetching playlist: " + e.getMessage());
         }
@@ -349,8 +301,7 @@ public class PlaylistController {
             response.put("message", "Playlist import started");
             response.put("importId", importId);
             
-            // Start background task with progress tracking
-            new Thread(() -> {
+            taskExecutor.execute(() -> {
                 try {
                     SseEmitter emitter = playlistImportEmitters.get(importId);
                     if (emitter != null) {
@@ -364,8 +315,7 @@ public class PlaylistController {
                             if (progressEmitter != null) {
                                 sendProgress(progressEmitter, message, total, successful, failed, successful + failed);
                             } else {
-                                // Continue processing even if SSE is disconnected
-                                System.out.println("SSE disconnected but continuing: " + message + " (" + successful + "/" + total + ")");
+                                log.debug("SSE disconnected but continuing: {} ({}/{})", message, successful, total);
                             }
                         }
                     );
@@ -376,8 +326,7 @@ public class PlaylistController {
                     }
                     
                 } catch (Exception e) {
-                    System.err.println("Error in playlist import: " + e.getMessage());
-                    e.printStackTrace();
+                    log.error("Error in playlist import", e);
                     SseEmitter emitter = playlistImportEmitters.get(importId);
                     if (emitter != null) {
                         sendError(emitter, "Import failed: " + e.getMessage());
@@ -385,12 +334,11 @@ public class PlaylistController {
                 } finally {
                     playlistImportEmitters.remove(importId);
                 }
-            }).start();
+            });
             
             return ResponseEntity.ok(response);
         } catch (Exception e) {
-            System.err.println("Error starting playlist import: " + e.getMessage());
-            e.printStackTrace();
+            log.error("Error starting playlist import", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body("Error starting playlist import: " + e.getMessage());
         }
@@ -418,7 +366,7 @@ public class PlaylistController {
             connected.put("importId", importId);
             emitter.send(SseEmitter.event().name("connected").data(connected));
         } catch (Exception e) {
-            System.err.println("Error sending connection confirmation: " + e.getMessage());
+            log.warn("Error sending connection confirmation: {}", e.getMessage());
         }
         
         return emitter;
@@ -427,7 +375,7 @@ public class PlaylistController {
     private void sendProgress(SseEmitter emitter, String message, int total, int successful, int failed, int processed) {
         try {
             if (emitter == null) {
-                System.err.println("Cannot send progress: emitter is null");
+                log.warn("Cannot send progress: emitter is null");
                 return;
             }
             
@@ -441,12 +389,12 @@ public class PlaylistController {
             progress.put("percentage", total > 0 ? (processed * 100 / total) : 0);
             
             emitter.send(SseEmitter.event().name("progress").data(progress));
-            System.out.println("Progress sent: " + message + " (" + successful + "/" + total + ")");
+            log.debug("Progress sent: {} ({}/{})", message, successful, total);
         } catch (java.io.IOException e) {
-            System.err.println("SSE connection broken, removing emitter: " + e.getMessage());
+            log.debug("SSE connection broken, removing emitter: {}", e.getMessage());
             // Don't try to send error - connection is broken
         } catch (Exception e) {
-            System.err.println("Error sending progress: " + e.getMessage());
+            log.error("Error sending progress: {}", e.getMessage());
             try {
                 emitter.completeWithError(e);
             } catch (Exception ignored) {}
@@ -467,7 +415,7 @@ public class PlaylistController {
             emitter.send(SseEmitter.event().name("completed").data(completion));
             emitter.complete();
         } catch (Exception e) {
-            System.err.println("Error sending completion: " + e.getMessage());
+            log.error("Error sending completion: {}", e.getMessage());
         }
     }
     
@@ -480,7 +428,7 @@ public class PlaylistController {
             emitter.send(SseEmitter.event().name("error").data(error));
             emitter.complete();
         } catch (Exception e) {
-            System.err.println("Error sending error: " + e.getMessage());
+            log.error("Error sending SSE error: {}", e.getMessage());
         }
     }
 }

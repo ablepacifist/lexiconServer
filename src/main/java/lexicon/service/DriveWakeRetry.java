@@ -3,6 +3,9 @@ package lexicon.service;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /**
  * Runs a write on a media drive, and runs it once more after a pause if it fails.
  *
@@ -13,6 +16,8 @@ import java.io.InterruptedIOException;
  * an application request". That failed write wakes the disk, so the second try works.
  */
 public class DriveWakeRetry {
+
+    private static final Logger log = LoggerFactory.getLogger(DriveWakeRetry.class);
 
     /** One write and one retry. */
     static final int ATTEMPTS = 2;
@@ -45,8 +50,8 @@ public class DriveWakeRetry {
                 return action.run();
             } catch (IOException e) {
                 if (attempt >= ATTEMPTS) throw e;
-                System.err.println(what + " failed (" + e.getMessage() + "). The drive may have been asleep;"
-                        + " trying again in " + (pauseMs / 1000.0) + " s.");
+                log.warn("{} failed ({}). The drive may have been asleep; trying again in {} s.",
+                        what, e.getMessage(), pauseMs / 1000.0);
                 pause();
             }
         }

@@ -6,6 +6,8 @@ import lexicon.object.RecordingStatus;
 import lexicon.object.RecordingType;
 import lexicon.object.TranscriptSegment;
 import lexicon.utils.DatabaseConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Connection;
@@ -28,6 +30,7 @@ import java.util.List;
 @Repository
 public class HSQLRecordingDatabase implements IRecordingDatabase {
 
+    private static final Logger log = LoggerFactory.getLogger(HSQLRecordingDatabase.class);
     private final String databaseUrl = DatabaseConfig.url();
 
     private Connection getConnection() throws SQLException {
@@ -58,7 +61,7 @@ public class HSQLRecordingDatabase implements IRecordingDatabase {
                     + "recording_type VARCHAR(40) PRIMARY KEY, "
                     + "vocabulary VARCHAR(2000) NOT NULL)");
         } catch (SQLException e) {
-            System.err.println("Could not initialize recording tables: " + e.getMessage());
+            log.error("Could not initialize recording tables: {}", e.getMessage(), e);
         }
     }
 

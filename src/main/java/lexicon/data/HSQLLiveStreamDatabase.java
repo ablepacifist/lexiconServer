@@ -4,6 +4,8 @@ import lexicon.object.LiveStreamQueue;
 import lexicon.object.LiveStreamState;
 import lexicon.object.MediaFile;
 import lexicon.utils.DatabaseConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 import jakarta.annotation.PostConstruct;
@@ -22,6 +24,8 @@ import java.util.List;
  */
 @Repository
 public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
+
+    private static final Logger log = LoggerFactory.getLogger(HSQLLiveStreamDatabase.class);
 
     private final String DATABASE_URL = DatabaseConfig.url();
     private HikariDataSource dataSource;
@@ -68,7 +72,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
             // Try to drop the old singleton CHECK constraint (may fail if already removed or table doesn't exist)
             try {
                 stmt.execute("ALTER TABLE live_stream_state DROP CONSTRAINT single_row");
-                System.out.println("Dropped old single_row constraint");
+                log.info("Dropped old single_row constraint");
             } catch (SQLException e) {
                 // Constraint doesn't exist or table doesn't exist - that's fine
             }
@@ -87,7 +91,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
             // Add channel column if it doesn't exist
             try {
                 stmt.execute("ALTER TABLE live_stream_state ADD COLUMN channel VARCHAR(10) DEFAULT 'video'");
-                System.out.println("Added channel column to live_stream_state");
+                log.info("Added channel column to live_stream_state");
             } catch (SQLException e) {
                 // Column already exists
             }
@@ -110,7 +114,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
             // Add channel column to queue if it doesn't exist
             try {
                 stmt.execute("ALTER TABLE live_stream_queue ADD COLUMN channel VARCHAR(10) DEFAULT 'video'");
-                System.out.println("Added channel column to live_stream_queue");
+                log.info("Added channel column to live_stream_queue");
             } catch (SQLException e) {
                 // Column already exists
             }
@@ -144,11 +148,10 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
             try { idxStmt.execute("CREATE INDEX IF NOT EXISTS idx_lssv_queue ON live_stream_skip_votes(queue_item_id)"); } catch (SQLException ignored) {}
             idxStmt.close();
 
-            System.out.println("Live stream tables initialized with channel support");
+            log.info("Live stream tables initialized with channel support");
             
         } catch (SQLException e) {
-            System.err.println("Error initializing live stream tables: " + e.getMessage());
-            e.printStackTrace();
+            log.error("Error initializing live stream tables", e);
         }
     }
     
@@ -167,7 +170,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
                 if (existing.getInt(1) > 0) {
                     stmt.execute("UPDATE live_stream_state SET channel = 'video' WHERE id = 1");
                     existing.close();
-                    System.out.println("Adopted existing id=1 row for video channel");
+                    log.info("Adopted existing id=1 row for video channel");
                     return;
                 }
                 existing.close();
@@ -187,9 +190,9 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
             try {
                 stmt.execute("INSERT INTO live_stream_state (id, channel, current_media_id, current_position_ms, required_skip_votes) " +
                     "VALUES (" + safeId + ", '" + channel + "', 0, 0, 1)");
-                System.out.println("Initialized " + channel + " channel state row (id=" + safeId + ")");
+                log.info("Initialized {} channel state row (id={})", channel, safeId);
             } catch (SQLException e) {
-                System.err.println("Failed to insert " + channel + " channel row: " + e.getMessage());
+                log.error("Failed to insert {} channel row: {}", channel, e.getMessage());
             }
         }
     }
@@ -244,7 +247,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
                 }
             }
         } catch (SQLException e) {
-            System.err.println("Error getting stream state for channel " + channel + ": " + e.getMessage());
+            log.error("Error getting stream state for channel {}: {}", channel, e.getMessage());
         }
         
         LiveStreamState empty = new LiveStreamState();
@@ -265,7 +268,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
                 pstmt.executeUpdate();
             }
         } catch (SQLException e) {
-            System.err.println("Error setting current media for channel " + channel + ": " + e.getMessage());
+            log.error("Error setting current media for channel {}: {}", channel, e.getMessage());
         }
     }
     
@@ -280,7 +283,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
                 }
             }
         } catch (SQLException e) {
-            System.err.println("Error getting next queue ID: " + e.getMessage());
+            log.error("Error getting next queue ID: {}", e.getMessage());
         }
         return 1;
     }
@@ -319,7 +322,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
             return newId;
             
         } catch (SQLException e) {
-            System.err.println("Error adding to queue: " + e.getMessage());
+            log.error("Error adding to queue: {}", e.getMessage());
             return -1;
         }
     }
@@ -341,7 +344,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
                 }
             }
         } catch (SQLException e) {
-            System.err.println("Error removing from queue: " + e.getMessage());
+            log.error("Error removing from queue: {}", e.getMessage());
         }
         return false;
     }
@@ -357,7 +360,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
                 pstmt.executeUpdate();
             }
         } catch (SQLException e) {
-            System.err.println("Error updating queue status: " + e.getMessage());
+            log.error("Error updating queue status: {}", e.getMessage());
         }
     }
     
@@ -385,7 +388,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
                 }
             }
         } catch (SQLException e) {
-            System.err.println("Error reordering queue: " + e.getMessage());
+            log.error("Error reordering queue: {}", e.getMessage());
         }
     }
     
@@ -406,7 +409,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
                 return true;
             }
         } catch (SQLException e) {
-            System.err.println("Error adding skip vote: " + e.getMessage());
+            log.error("Error adding skip vote: {}", e.getMessage());
         }
         return false;
     }
@@ -425,7 +428,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
                 }
             }
         } catch (SQLException e) {
-            System.err.println("Error getting skip votes: " + e.getMessage());
+            log.error("Error getting skip votes: {}", e.getMessage());
         }
         return votes;
     }
@@ -443,7 +446,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
                 }
             }
         } catch (SQLException e) {
-            System.err.println("Error getting skip vote count: " + e.getMessage());
+            log.error("Error getting skip vote count: {}", e.getMessage());
         }
         return 0;
     }
@@ -457,7 +460,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
                 pstmt.executeUpdate();
             }
         } catch (SQLException e) {
-            System.err.println("Error clearing skip votes for item: " + e.getMessage());
+            log.error("Error clearing skip votes for item: {}", e.getMessage());
         }
     }
     
@@ -475,7 +478,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
                 }
             }
         } catch (SQLException e) {
-            System.err.println("Error checking skip vote: " + e.getMessage());
+            log.error("Error checking skip vote: {}", e.getMessage());
         }
         return false;
     }
@@ -493,7 +496,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
                 }
             }
         } catch (SQLException e) {
-            System.err.println("Error getting current playing queue ID: " + e.getMessage());
+            log.error("Error getting current playing queue ID: {}", e.getMessage());
         }
         return null;
     }
@@ -534,7 +537,7 @@ public class HSQLLiveStreamDatabase implements ILiveStreamDatabase {
                 }
             }
         } catch (SQLException e) {
-            System.err.println("Error getting lightweight queue items for channel " + channel + ": " + e.getMessage());
+            log.error("Error getting lightweight queue items for channel {}: {}", channel, e.getMessage());
         }
         
         return items;

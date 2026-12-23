@@ -5,6 +5,8 @@ import lexicon.object.Poll;
 import lexicon.object.PollOption;
 import lexicon.object.PollVote;
 import lexicon.utils.DatabaseConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Repository;
 
 import jakarta.annotation.PostConstruct;
@@ -23,6 +25,8 @@ import java.util.List;
  */
 @Repository
 public class HSQLEventDatabase implements IEventDatabase {
+
+    private static final Logger log = LoggerFactory.getLogger(HSQLEventDatabase.class);
 
     private final String DATABASE_URL = DatabaseConfig.url();
 
@@ -80,9 +84,9 @@ public class HSQLEventDatabase implements IEventDatabase {
             stmt.execute(optionsIndex);
             stmt.execute(pollVotes);
             stmt.execute(votesIndex);
-            System.out.println("✓ Event tables initialized");
+            log.info("Event tables initialized");
         } catch (SQLException e) {
-            System.err.println("⚠ Could not initialize event tables: " + e.getMessage());
+            log.warn("Could not initialize event tables: {}", e.getMessage());
         }
     }
 
@@ -103,7 +107,7 @@ public class HSQLEventDatabase implements IEventDatabase {
                 if (keys.next()) return keys.getLong(1);
             }
         } catch (SQLException ex) {
-            ex.printStackTrace();
+            log.error("Failed to insert event", ex);
             throw new RuntimeException("Failed to insert event: " + ex.getMessage(), ex);
         }
         return -1;
@@ -118,7 +122,7 @@ public class HSQLEventDatabase implements IEventDatabase {
              ResultSet rs = stmt.executeQuery()) {
             while (rs.next()) out.add(mapEvent(rs));
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return out;
     }
@@ -133,7 +137,7 @@ public class HSQLEventDatabase implements IEventDatabase {
                 if (rs.next()) return mapEvent(rs);
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return null;
     }
@@ -155,7 +159,7 @@ public class HSQLEventDatabase implements IEventDatabase {
                 if (keys.next()) return keys.getLong(1);
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Failed to insert poll", e);
             throw new RuntimeException("Failed to insert poll: " + e.getMessage(), e);
         }
         return -1;
@@ -172,7 +176,7 @@ public class HSQLEventDatabase implements IEventDatabase {
                 while (rs.next()) out.add(mapPoll(rs));
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return out;
     }
@@ -187,7 +191,7 @@ public class HSQLEventDatabase implements IEventDatabase {
                 if (rs.next()) return mapPoll(rs);
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return null;
     }
@@ -208,7 +212,7 @@ public class HSQLEventDatabase implements IEventDatabase {
                 if (keys.next()) return keys.getLong(1);
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Failed to insert poll option", e);
             throw new RuntimeException("Failed to insert poll option: " + e.getMessage(), e);
         }
         return -1;
@@ -225,7 +229,7 @@ public class HSQLEventDatabase implements IEventDatabase {
                 while (rs.next()) out.add(mapOption(rs));
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return out;
     }
@@ -251,7 +255,7 @@ public class HSQLEventDatabase implements IEventDatabase {
                 insert.executeUpdate();
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
     }
 
@@ -264,7 +268,7 @@ public class HSQLEventDatabase implements IEventDatabase {
             stmt.setString(2, voterKey);
             stmt.executeUpdate();
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
     }
 
@@ -279,7 +283,7 @@ public class HSQLEventDatabase implements IEventDatabase {
                 while (rs.next()) out.add(mapVote(rs));
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return out;
     }
@@ -307,7 +311,7 @@ public class HSQLEventDatabase implements IEventDatabase {
                 while (rs.next()) out.add(rs.getLong("option_id"));
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return out;
     }

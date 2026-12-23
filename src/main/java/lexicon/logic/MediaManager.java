@@ -8,6 +8,8 @@ import lexicon.object.StreamResult;
 import lexicon.service.OptimizedFileStorageService;
 import lexicon.service.YtDlpService;
 import lexicon.service.VideoTranscodingService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -31,7 +33,9 @@ import java.util.stream.Collectors;
  */
 @Service
 public class MediaManager implements MediaManagerService {
-    
+
+    private static final Logger log = LoggerFactory.getLogger(MediaManager.class);
+
     private final ILexiconDatabase playerDatabase;
     private final IMediaDatabase mediaDatabase;
     private final YtDlpService ytDlpService;
@@ -216,7 +220,7 @@ public class MediaManager implements MediaManagerService {
         } finally {
             // Also when storing failed: yt-dlp's copy in the temp folder is never needed again.
             if (downloadedFile.exists() && !downloadedFile.delete()) {
-                System.err.println("Warning: Failed to delete temporary file: " + downloadedFile.getAbsolutePath());
+                log.warn("Failed to delete temporary file: {}", downloadedFile.getAbsolutePath());
             }
         }
     }
@@ -392,7 +396,7 @@ public class MediaManager implements MediaManagerService {
                         return is.readAllBytes();
                     }
                 } catch (IOException e) {
-                    System.err.println("Failed to read file from filesystem (" + filePath + "): " + e.getMessage());
+                    log.error("Failed to read file from filesystem ({}): {}", filePath, e.getMessage());
                     // Fall through to database lookup
                 }
             }
@@ -413,13 +417,13 @@ public class MediaManager implements MediaManagerService {
         
         // Skip if FFmpeg not available
         if (!transcodingService.isFFmpegAvailable()) {
-            System.out.println("FFmpeg not available - skipping transcoding for: " + filename);
+            log.info("FFmpeg not available - skipping transcoding for: {}", filename);
             return;
         }
         
         // Skip if video doesn't need transcoding (already H.264 MP4)
         if (!transcodingService.needsTranscoding(filename)) {
-            System.out.println("Video already optimized - skipping transcoding for: " + filename);
+            log.info("Video already optimized - skipping transcoding for: {}", filename);
             return;
         }
         
@@ -435,37 +439,34 @@ public class MediaManager implements MediaManagerService {
             // Write original video to temp file
             Files.write(inputPath, originalFileData);
             
-            System.out.println("Starting video transcoding for: " + filename);
-            
+            log.info("Starting video transcoding for: {}", filename);
+
             // Transcode video using FFmpeg
             boolean success = transcodingService.transcodeVideo(
                 inputPath.toString(),
                 outputPath.toString(),
                 1920 // max width
             );
-            
+
             if (success) {
                 // Read transcoded video bytes
                 byte[] transcodedData = Files.readAllBytes(outputPath);
-                
+
                 // Store transcoded version back to database (replaces original)
                 mediaDatabase.storeFileData(mediaFileId, transcodedData);
-                
+
                 long originalSize = originalFileData.length;
                 long transcodedSize = transcodedData.length;
                 double compressionRatio = (1.0 - (double) transcodedSize / originalSize) * 100;
-                
-                System.out.println("Video transcoding complete for: " + filename);
-                System.out.println("Original size: " + originalSize + " bytes");
-                System.out.println("Transcoded size: " + transcodedSize + " bytes");
-                System.out.println("Compression: " + String.format("%.1f", compressionRatio) + "%");
+
+                log.info("Video transcoding complete for: {} (original: {} bytes, transcoded: {} bytes, compression: {}%)",
+                        filename, originalSize, transcodedSize, String.format("%.1f", compressionRatio));
             } else {
-                System.err.println("Video transcoding failed for: " + filename);
+                log.error("Video transcoding failed for: {}", filename);
             }
-            
+
         } catch (IOException e) {
-            System.err.println("Error during video transcoding for: " + filename);
-            e.printStackTrace();
+            log.error("Error during video transcoding for: {}", filename, e);
             // Don't fail the upload if transcoding fails - original is already stored
         } finally {
             // Clean up temp files
@@ -477,7 +478,7 @@ public class MediaManager implements MediaManagerService {
                     Files.deleteIfExists(outputPath);
                 }
             } catch (IOException e) {
-                System.err.println("Error cleaning up temp files: " + e.getMessage());
+                log.warn("Error cleaning up temp files: {}", e.getMessage());
             }
         }
     }
@@ -492,29 +493,29 @@ public class MediaManager implements MediaManagerService {
      */
     @Override
     public StreamResult getStreamData(int mediaFileId, String rangeHeader) {
-        System.out.println("=== getStreamData called for mediaFileId: " + mediaFileId + " ===");
-        
+        log.debug("getStreamData called for mediaFileId: {}", mediaFileId);
+
         MediaFile mediaFile = mediaDatabase.getMediaFile(mediaFileId);
-        System.out.println("MediaFile from DB: " + (mediaFile != null ? "FOUND" : "NULL"));
-        
+        log.debug("MediaFile from DB: {}", mediaFile != null ? "FOUND" : "NULL");
+
         if (mediaFile == null) {
-            System.out.println("Returning null - mediaFile is null");
+            log.debug("Returning null - mediaFile is null");
             return null;
         }
-        
+
         // Check if file is stored on file system first
         String filePath = mediaFile.getFilePath();
         if (filePath != null && !filePath.isEmpty()) {
-            System.out.println("File stored on file system: " + filePath);
+            log.debug("File stored on file system: {}", filePath);
             return getStreamDataFromFileSystem(mediaFile, filePath, rangeHeader);
         }
-        
+
         // Fall back to database storage
         byte[] fileData = mediaDatabase.getFileData(mediaFileId);
-        System.out.println("File data from DB: " + (fileData != null ? fileData.length + " bytes" : "NULL"));
-        
+        log.debug("File data from DB: {}", fileData != null ? fileData.length + " bytes" : "NULL");
+
         if (fileData == null || fileData.length == 0) {
-            System.out.println("Returning null - fileData is " + (fileData == null ? "null" : "empty"));
+            log.debug("Returning null - fileData is {}", fileData == null ? "null" : "empty");
             return null;
         }
         
@@ -558,7 +559,7 @@ public class MediaManager implements MediaManagerService {
     private StreamResult getStreamDataFromFileSystem(MediaFile mediaFile, String filePath, String rangeHeader) {
         try {
             long fileSize = fileStorageService.getFileSize(filePath);
-            System.out.println("File size from filesystem: " + fileSize + " bytes");
+            log.debug("File size from filesystem: {} bytes", fileSize);
             
             long start = 0;
             long end = fileSize - 1;
@@ -608,8 +609,7 @@ public class MediaManager implements MediaManagerService {
             return new StreamResult(range, start, end, fileSize, isPartialContent, mediaFile.getContentType());
             
         } catch (Exception e) {
-            System.err.println("Error reading from file system: " + e.getMessage());
-            e.printStackTrace();
+            log.error("Error reading from file system: {}", e.getMessage(), e);
             return null;
         }
     }
@@ -747,6 +747,33 @@ public class MediaManager implements MediaManagerService {
                 return "video/mp4";
             default:
                 return "application/octet-stream";
+        }
+    }
+
+    @Override
+    public long getFileSize(String filePath) {
+        try {
+            return fileStorageService.getFileSize(filePath);
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    @Override
+    public java.io.InputStream getFileInputStream(String filePath) {
+        try {
+            return fileStorageService.getFileInputStream(filePath);
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    @Override
+    public java.util.Map<String, Object> getStorageInfo() {
+        try {
+            return fileStorageService.getStorageInfo();
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
         }
     }
 }

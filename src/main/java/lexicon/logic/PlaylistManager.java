@@ -6,13 +6,17 @@ import lexicon.object.PlaylistItem;
 import lexicon.object.MediaType;
 import lexicon.service.YoutubeImportService;
 import com.fasterxml.jackson.databind.JsonNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
 
 @Service
-public class PlaylistManager {
+public class PlaylistManager implements PlaylistManagerService {
+
+    private static final Logger log = LoggerFactory.getLogger(PlaylistManager.class);
     
     @Autowired
     private IPlaylistDatabase playlistDatabase;
@@ -42,7 +46,14 @@ public class PlaylistManager {
         // default, "createdDate": "", which Jackson reads as null; the insert then threw and
         // every playlist made in the app failed with a 500.
         playlist.setCreatedDate(java.time.LocalDateTime.now());
-        return playlistDatabase.createPlaylist(playlist);
+        int playlistId = playlistDatabase.createPlaylist(playlist);
+        if (playlistId > 0 && playlist.getMediaFileIds() != null) {
+            int position = 0;
+            for (Integer mediaFileId : playlist.getMediaFileIds()) {
+                playlistDatabase.addItemToPlaylist(playlistId, mediaFileId, position++);
+            }
+        }
+        return playlistId;
     }
     
     public Playlist getPlaylistById(int playlistId) {
@@ -59,6 +70,14 @@ public class PlaylistManager {
     
     public List<Playlist> getPublicPlaylists() {
         return playlistDatabase.getPublicPlaylists();
+    }
+
+    public List<Playlist> getPublicPlaylists(String mediaType) {
+        List<Playlist> all = playlistDatabase.getPublicPlaylists();
+        if (mediaType == null || mediaType.isEmpty()) return all;
+        return all.stream()
+                .filter(p -> p.getMediaType() != null && mediaType.equalsIgnoreCase(p.getMediaType().name()))
+                .collect(java.util.stream.Collectors.toList());
     }
     
     public boolean updatePlaylist(Playlist playlist, int userId) {
@@ -98,7 +117,7 @@ public class PlaylistManager {
                     // Delete each media file (this includes security checks)
                     mediaManager.deleteMediaFile(item.getMediaFileId(), userId);
                 } catch (Exception e) {
-                    System.err.println("Warning: Failed to delete media file " + item.getMediaFileId() + ": " + e.getMessage());
+                    log.warn("Failed to delete media file {}: {}", item.getMediaFileId(), e.getMessage());
                     // Continue with other files even if one fails
                 }
             }
@@ -171,7 +190,7 @@ public class PlaylistManager {
         ImportResult result = new ImportResult();
         
         try {
-            System.out.println("Starting YouTube playlist import for URL: " + playlistUrl);
+            log.info("Starting YouTube playlist import for URL: {}", playlistUrl);
             
             // Step 1: Fetch playlist metadata and count total entries
             YoutubeImportService.PlaylistMetadata metadata = youtubeImportService.fetchPlaylistMetadata(playlistUrl);
@@ -193,7 +212,7 @@ public class PlaylistManager {
                     JsonNode entry = metadata.mapper.readTree(line);
                     allEntries.add(entry);
                 } catch (Exception e) {
-                    System.err.println("Error parsing playlist entry: " + e.getMessage());
+                    log.warn("Error parsing playlist entry: {}", e.getMessage());
                 }
             }
             
@@ -201,7 +220,7 @@ public class PlaylistManager {
             metadata.reader.close();
             
             result.totalTracks = allEntries.size();
-            System.out.println("Found " + result.totalTracks + " tracks in playlist");
+            log.info("Found {} tracks in playlist", result.totalTracks);
             
             // Step 2: Create the playlist
             Playlist playlist = new Playlist();
@@ -213,7 +232,7 @@ public class PlaylistManager {
             
             int playlistId = createPlaylist(playlist);
             result.playlistId = playlistId;
-            System.out.println("Created playlist ID: " + playlistId);
+            log.info("Created playlist ID: {}", playlistId);
             
             if (callback != null) {
                 callback.onProgress("Created playlist: " + playlistName + ". Processing " + result.totalTracks + " tracks...", 
@@ -238,7 +257,7 @@ public class PlaylistManager {
                             result.totalTracks, result.successfulTracks, result.failedTracks);
                     }
                 } catch (Exception e) {
-                    System.err.println("Error processing playlist entry: " + e.getMessage());
+                    log.warn("Error processing playlist entry: {}", e.getMessage());
                     result.failedTracks++;
                     
                     if (callback != null) {
@@ -253,7 +272,7 @@ public class PlaylistManager {
             }
             
             result.success = true;
-            System.out.println("Playlist import complete: " + result.successfulTracks + "/" + result.totalTracks + " tracks successfully added");
+            log.info("Playlist import complete: {}/{} tracks successfully added", result.successfulTracks, result.totalTracks);
             
             // Final progress update
             if (callback != null) {
@@ -265,8 +284,7 @@ public class PlaylistManager {
         } catch (Exception e) {
             result.success = false;
             result.errorMessage = e.getMessage();
-            System.err.println("Error importing playlist: " + e.getMessage());
-            e.printStackTrace();
+            log.error("Error importing playlist: {}", e.getMessage(), e);
             
             if (callback != null) {
                 callback.onProgress("Import failed: " + e.getMessage(), result.totalTracks, result.successfulTracks, result.failedTracks);
@@ -286,7 +304,7 @@ public class PlaylistManager {
             String videoId = entry.get("id").asText();
             String title = entry.get("title").asText();
             
-            System.out.println("Processing: " + title);
+            log.debug("Processing: {}", title);
             
             // Download and upload the media
             int mediaId = youtubeImportService.downloadAndUploadMedia(
@@ -298,14 +316,14 @@ public class PlaylistManager {
                 int position = items.size();
                 playlistDatabase.addItemToPlaylist(playlistId, mediaId, position);
                 
-                System.out.println("✓ Added: " + title);
+                log.debug("Added: {}", title);
                 return true;
             } else {
-                System.err.println("✗ Failed to upload: " + title);
+                log.warn("Failed to upload: {}", title);
                 return false;
             }
         } catch (Exception e) {
-            System.err.println("Error processing entry: " + e.getMessage());
+            log.warn("Error processing entry: {}", e.getMessage());
             return false;
         }
     }

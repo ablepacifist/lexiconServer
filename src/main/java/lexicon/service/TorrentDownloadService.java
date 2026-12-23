@@ -329,7 +329,7 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
             }
         } catch (Exception e) {
             // qBittorrent being closed is normal here; the next tick picks things up.
-            System.err.println("Torrent reconcile skipped: " + e.getMessage());
+            log.warn("Torrent reconcile skipped: {}", e.getMessage());
         } finally {
             reconciling = false;
         }
@@ -396,7 +396,7 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
             }
             Path source = root.resolve(file.name().replace('/', java.io.File.separatorChar));
             if (!Files.exists(source)) {
-                System.err.println("Torrent file missing on disk, skipping: " + source);
+                log.warn("Torrent file missing on disk, skipping: {}", source);
                 continue;
             }
 
@@ -462,7 +462,7 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
         try {
             qbittorrent.delete(infoHash, deleteFiles);
         } catch (IOException e) {
-            System.err.println("Could not remove torrent " + infoHash + " from qBittorrent: " + e.getMessage());
+            log.error("Could not remove torrent {} from qBittorrent: {}", infoHash, e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
@@ -691,7 +691,7 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
             }
         } catch (IOException e) {
             // Disk reporting needs WSL; not a reason to refuse a download.
-            System.err.println("Could not check free space: " + e.getMessage());
+            log.warn("Could not check free space: {}", e.getMessage());
         }
     }
 
