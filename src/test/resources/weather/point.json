@@ -1,0 +1,18 @@
+{
+ "properties": {
+  "gridId": "MPX",
+  "gridX": 108,
+  "gridY": 72,
+  "forecast": "https://api.weather.gov/gridpoints/MPX/108,72/forecast",
+  "forecastHourly": "https://api.weather.gov/gridpoints/MPX/108,72/forecast/hourly",
+  "forecastGridData": "https://api.weather.gov/gridpoints/MPX/108,72",
+  "observationStations": "https://api.weather.gov/gridpoints/MPX/108,72/stations",
+  "timeZone": "America/Chicago",
+  "relativeLocation": {
+   "properties": {
+    "city": "Minneapolis",
+    "state": "MN"
+   }
+  }
+ }
+}

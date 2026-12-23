@@ -57,6 +57,11 @@ public class HSQLNotificationDatabase implements INotificationDatabase {
             stmt.execute(notifications);
             stmt.execute(notifIndex);
             stmt.execute(prefs);
+            try {
+                stmt.execute("ALTER TABLE notification_prefs ADD COLUMN enable_weather_alert BOOLEAN DEFAULT TRUE");
+            } catch (SQLException columnAlreadyThere) {
+                // Added on an earlier start
+            }
             System.out.println("✓ Notification tables initialized");
         } catch (SQLException e) {
             System.err.println("⚠ Could not initialize notification tables: " + e.getMessage());
@@ -156,8 +161,8 @@ public class HSQLNotificationDatabase implements INotificationDatabase {
     }
 
     private void insertDefaultPrefs(NotificationPrefs p) {
-        String sql = "INSERT INTO notification_prefs (user_id, enable_message, enable_voice_join, enable_mention, enable_music, enable_push) " +
-                     "VALUES (?, ?, ?, ?, ?, ?)";
+        String sql = "INSERT INTO notification_prefs (user_id, enable_message, enable_voice_join, enable_mention, enable_music, enable_push, enable_weather_alert) " +
+                     "VALUES (?, ?, ?, ?, ?, ?, ?)";
         try (Connection conn = getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setInt(1, p.getUserId());
@@ -166,6 +171,7 @@ public class HSQLNotificationDatabase implements INotificationDatabase {
             stmt.setBoolean(4, p.isEnableMention());
             stmt.setBoolean(5, p.isEnableMusic());
             stmt.setBoolean(6, p.isEnablePush());
+            stmt.setBoolean(7, !Boolean.FALSE.equals(p.getEnableWeatherAlert()));
             stmt.executeUpdate();
         } catch (SQLException e) {
             // Likely a race where the row already exists — safe to ignore.
@@ -176,7 +182,7 @@ public class HSQLNotificationDatabase implements INotificationDatabase {
     public void updatePrefs(NotificationPrefs prefs) {
         getPrefs(prefs.getUserId()); // ensure a row exists
         String sql = "UPDATE notification_prefs SET enable_message = ?, enable_voice_join = ?, enable_mention = ?, " +
-                     "enable_music = ?, enable_push = ? WHERE user_id = ?";
+                     "enable_music = ?, enable_push = ?, enable_weather_alert = ? WHERE user_id = ?";
         try (Connection conn = getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setBoolean(1, prefs.isEnableMessage());
@@ -184,7 +190,8 @@ public class HSQLNotificationDatabase implements INotificationDatabase {
             stmt.setBoolean(3, prefs.isEnableMention());
             stmt.setBoolean(4, prefs.isEnableMusic());
             stmt.setBoolean(5, prefs.isEnablePush());
-            stmt.setInt(6, prefs.getUserId());
+            stmt.setBoolean(6, !Boolean.FALSE.equals(prefs.getEnableWeatherAlert()));
+            stmt.setInt(7, prefs.getUserId());
             stmt.executeUpdate();
         } catch (SQLException e) {
             e.printStackTrace();
@@ -214,6 +221,7 @@ public class HSQLNotificationDatabase implements INotificationDatabase {
             case "voice_join": column = "enable_voice_join"; break;
             case "mention":    column = "enable_mention"; break;
             case "music":      column = "enable_music"; break;
+            case "weather_alert": column = "enable_weather_alert"; break;
             default:           return out; // unknown type → nobody
         }
         String sql = "SELECT * FROM notification_prefs WHERE enable_push = TRUE AND " + column + " = TRUE";
@@ -266,6 +274,8 @@ public class HSQLNotificationDatabase implements INotificationDatabase {
         p.setEnableMention(rs.getBoolean("enable_mention"));
         p.setEnableMusic(rs.getBoolean("enable_music"));
         p.setEnablePush(rs.getBoolean("enable_push"));
+        // A row from before the column existed reads as NULL there: weather alerts are on by default
+        p.setEnableWeatherAlert(!Boolean.FALSE.equals(rs.getObject("enable_weather_alert", Boolean.class)));
         Timestamp lastRead = rs.getTimestamp("last_read_at");
         p.setLastReadAt(lastRead != null ? lastRead.toLocalDateTime() : null);
         return p;

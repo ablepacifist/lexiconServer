@@ -244,6 +244,18 @@ class SecurityRulesTest {
     }
 
     @Test
+    void weatherNeedsASignedInPlayer() throws Exception {
+        for (String[] r : new String[][]{
+                {"GET", "/api/weather"}, {"GET", "/api/weather/spoken"}, {"GET", "/api/weather/settings"},
+                {"PUT", "/api/weather/settings"}, {"DELETE", "/api/weather/settings"}}) {
+            anonymous(HttpMethod.valueOf(r[0]), r[1]).andExpect(status().isUnauthorized());
+            asBridge(HttpMethod.valueOf(r[0]), r[1]).andExpect(status().isForbidden());
+            asLexi(HttpMethod.valueOf(r[0]), r[1]).andExpect(status().isForbidden());
+            asPlayer(HttpMethod.valueOf(r[0]), r[1]).andExpect(status().isOk());
+        }
+    }
+
+    @Test
     void wrongTokenIsJustAnonymous() throws Exception {
         mvc.perform(request(HttpMethod.POST, "/api/livestream/queue").header("X-Service-Token", "nope"))
                 .andExpect(status().isUnauthorized());
