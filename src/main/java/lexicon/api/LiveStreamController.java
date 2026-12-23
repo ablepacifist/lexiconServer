@@ -41,7 +41,9 @@ public class LiveStreamController {
             Map<String, Object> response = new HashMap<>();
             response.put("success", true);
             response.put("state", state);
-            
+            response.put("calculatedPositionMs", state.calculateCurrentPosition());
+            response.put("timestamp", System.currentTimeMillis());
+
             return ResponseEntity.ok(response);
         } catch (Exception e) {
             Map<String, Object> error = new HashMap<>();
@@ -244,6 +246,7 @@ public class LiveStreamController {
             initialData.put("state", state);
             initialData.put("queue", minimalQueue);
             initialData.put("queueSize", fullQueue != null ? fullQueue.size() : 0);
+            initialData.put("calculatedPositionMs", state.calculateCurrentPosition());
             initialData.put("timestamp", System.currentTimeMillis());
             
             emitter.send(SseEmitter.event()

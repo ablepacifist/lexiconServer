@@ -81,6 +81,7 @@ public class LiveStreamBroadcaster {
                 stateData.put("currentPositionMs", state.getCurrentPositionMs());
                 stateData.put("totalSkipVotes", state.getTotalSkipVotes());
                 stateData.put("requiredSkipVotes", state.getRequiredSkipVotes());
+                stateData.put("calculatedPositionMs", state.calculateCurrentPosition());
                 stateData.put("timestamp", System.currentTimeMillis());
 
                 sendUpdateToClients(channel, "state-update", stateData);
