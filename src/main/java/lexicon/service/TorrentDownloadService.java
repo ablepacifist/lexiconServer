@@ -30,26 +30,17 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
  * Downloads torrents into Lexicon through the local qBittorrent, which runs bound to the
  * Proton VPN tunnel.
- *
- * Three rules shape everything here:
- *
- *  - **Only .mp3 and .mp4 are ever fetched.** The torrent is added stopped, every other file
- *    is set to "do not download", and only then is it started, so nothing outside the
- *    allowlist touches the disk even briefly.
- *  - **Nothing launches qBittorrent.** Proton has no kill switch on this machine by design,
- *    so a client started before it is bound would announce the real IP to trackers.
- *    Submission is refused unless qBittorrent is already up and bound to the live tunnel.
- *  - **Importing is a hard link, not a copy.** qBittorrent keeps its own path and goes on
- *    seeding; Lexicon gets the same bytes under its own media layout. Deleting the media
- *    removes that link, and removes the torrent once its last file is gone.
  */
 @Service
 public class TorrentDownloadService implements MediaManager.TorrentCleanup {
@@ -57,7 +48,13 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
     private static final Logger log = LoggerFactory.getLogger(TorrentDownloadService.class);
 
     /** The only extensions that are ever downloaded or imported. */
-    private static final List<String> ALLOWED_EXTENSIONS = List.of(".mp3", ".mp4");
+    private static final List<String> ALLOWED_EXTENSIONS = List.of(".mp3", ".mp4", ".mkv");
+
+    /** Downloaded, but browsers can't be counted on to play them, so an .mp4 copy is imported. */
+    private static final List<String> CONVERTED_EXTENSIONS = List.of(".mkv");
+
+    /** Beside qBittorrent's save folder, so a converted copy is on the same drive as its source. */
+    private static final String CONVERTED_FOLDER = "converted";
 
     private static final Pattern MAGNET =
             Pattern.compile("^magnet:\\?.*xt=urn:btih:([0-9A-Fa-f]{40}|[A-Z2-7]{32}).*", Pattern.CASE_INSENSITIVE);
@@ -75,6 +72,23 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
     private final StorageProperties storageProperties;
     private final WslDiskUsageService diskUsageService;
     private final VpnStatusService vpnStatus;
+    private final BrowserVideoConverter videoConverter;
+
+    /**
+     * One conversion at a time, off the reconciler's thread: converting a 4K episode takes most
+     * of an hour, and the reconciler must go on reporting progress meanwhile.
+     */
+    private final ExecutorService conversions = Executors.newSingleThreadExecutor(work -> {
+        Thread thread = new Thread(work, "torrent-video-conversion");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    /** Files queued or being converted, as "hash#fileIndex". */
+    private final Set<String> converting = ConcurrentHashMap.newKeySet();
+
+    /** Conversions that failed since the server started, "hash#fileIndex" to the reason. */
+    private final Map<String, String> conversionFailures = new ConcurrentHashMap<>();
 
     private final String saveRoot;
     private final int maxActivePerUser;
@@ -86,19 +100,14 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
     /** Guards the reconciler against overlapping runs when an import takes a while. */
     private volatile boolean reconciling;
 
-    /**
-     * Whether the {@code lexicon} category has been created in qBittorrent. The usual order
-     * on this machine is server first, qBittorrent later — started by hand once Proton is
-     * connected — so the startup attempt normally talks to nothing and the category has to
-     * be created on the first submit instead.
-     */
+
     private volatile boolean categoryEnsured;
 
     @Autowired
     public TorrentDownloadService(QBittorrentClient qbittorrent, ITorrentDatabase torrentDatabase,
                                   MediaManagerService mediaManager, MediaManager mediaManagerImpl,
                                   StorageProperties storageProperties, WslDiskUsageService diskUsageService,
-                                  VpnStatusService vpnStatus,
+                                  VpnStatusService vpnStatus, BrowserVideoConverter videoConverter,
                                   @Value("${torrent.save-root:}") String saveRoot,
                                   @Value("${torrent.max-active-per-user:3}") int maxActivePerUser,
                                   @Value("${torrent.min-free-gb:20}") long minFreeGb) {
@@ -109,6 +118,7 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
         this.storageProperties = storageProperties;
         this.diskUsageService = diskUsageService;
         this.vpnStatus = vpnStatus;
+        this.videoConverter = videoConverter;
         this.saveRoot = (saveRoot == null || saveRoot.isBlank())
                 ? storageProperties.getBasePath() + "/torrents/complete"
                 : saveRoot.trim();
@@ -144,6 +154,7 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
     @PreDestroy
     void stop() {
         mediaManagerImpl.setTorrentCleanup(null);
+        conversions.shutdownNow();
     }
 
     // ── status ───────────────────────────────────────────────────────────────────────
@@ -202,9 +213,7 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
             knownHash = validateUrlOrMagnet(request.urlOrMagnet);
         }
         if (knownHash != null) {
-            torrentDatabase.find(knownHash).ifPresent(existing -> {
-                throw alreadyAdded(existing);
-            });
+            torrentDatabase.find(knownHash).ifPresent(existing -> forgetFailedOrRefuse(existing, request.userId));
         }
 
         try {
@@ -216,7 +225,12 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
                 qbittorrent.addTorrentUrl(request.urlOrMagnet.trim(), saveRoot, tag);
             }
         } catch (IOException e) {
-            throw new TorrentRejected("qBittorrent would not accept it: " + e.getMessage());
+            // qBittorrent refuses a torrent it already has (409), such as one added at the desktop.
+            // Lexicon then takes that one over as it is: awaitRegistration finds it by its hash.
+            if (!alreadyInQbittorrent(knownHash)) {
+                throw new TorrentRejected("qBittorrent would not accept it: " + e.getMessage());
+            }
+            log.info("Torrent {} was already in qBittorrent; Lexicon takes it over", knownHash);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new TorrentRejected("Interrupted while adding the torrent");
@@ -225,7 +239,9 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
         QBittorrentClient.TorrentInfo added = awaitRegistration(tag, knownHash);
         if (knownHash == null) {
             Optional<TorrentDownload> existing = torrentDatabase.find(added.hash());
-            if (existing.isPresent()) {
+            if (existing.isPresent() && isRetryableFailure(existing.get(), request.userId)) {
+                torrentDatabase.delete(added.hash());
+            } else if (existing.isPresent()) {
                 // A link to a torrent Lexicon already tracks. Saving it again would hit the
                 // primary key. When qBittorrent took it as a new torrent (only our tag on it),
                 // take that copy back out; the files on disk may be the earlier download's.
@@ -281,10 +297,15 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
         if (wantedCount == 0) {
             discard(hash, true);
             torrentDatabase.updateStatus(hash, TorrentDownload.Status.FAILED,
-                    "That torrent has no .mp3 or .mp4 files, so there was nothing to download.");
-            throw new TorrentRejected("That torrent has no .mp3 or .mp4 files.");
+                    "That torrent has no .mp3, .mp4 or .mkv files, so there was nothing to download.");
+            throw new TorrentRejected("That torrent has no .mp3, .mp4 or .mkv files.");
         }
-        requireFreeSpace(wantedBytes);
+        // A converted .mp4 is about as large as the .mkv it comes from, and both are kept.
+        long convertedBytes = files.stream()
+                .filter(file -> needsConversion(file.name()))
+                .mapToLong(QBittorrentClient.TorrentFile::size)
+                .sum();
+        requireFreeSpace(wantedBytes + convertedBytes);
 
         // Deselect before starting, so unwanted files are never written at all.
         qbittorrent.setFilePriority(hash, unwanted, 0);
@@ -373,19 +394,20 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
     }
 
     /**
-     * Hard-links every finished wanted file into Lexicon.
-     *
-     * Sequential on purpose: media ids come from SELECT MAX(id)+1, which races if two
-     * imports run at once.
-     */
+     * Hard-links every finished wanted file into Lexicon. An .mkv is first converted to an .mp4
+     * on the conversion thread; the torrent stays IMPORTING, and a later tick imports the .mp4
+     * once it is ready.*/
     private void importFinished(TorrentDownload download, QBittorrentClient.TorrentInfo info)
             throws IOException, InterruptedException {
-        List<QBittorrentClient.TorrentFile> files = qbittorrent.files(download.getInfoHash());
-        List<TorrentDownload.ImportedFile> already = torrentDatabase.findImportedFiles(download.getInfoHash());
+        String hash = download.getInfoHash();
+        List<QBittorrentClient.TorrentFile> files = qbittorrent.files(hash);
+        List<TorrentDownload.ImportedFile> already = torrentDatabase.findImportedFiles(hash);
         Path root = Paths.get(info.savePath().isBlank() ? saveRoot : info.savePath());
 
         boolean movedAny = false;
         int imported = 0;
+        int stillConverting = 0;
+        List<String> notConverted = new ArrayList<>();
         for (QBittorrentClient.TorrentFile file : files) {
             if (!file.wanted() || !file.complete() || !allowed(file.name())) {
                 continue;
@@ -400,25 +422,100 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
                 continue;
             }
 
-            String extension = file.name().substring(file.name().lastIndexOf('.')).toLowerCase(Locale.ROOT);
-            String mediaType = extension.equals(".mp3") ? "MUSIC" : "VIDEO";
+            Path importFrom = source;
+            boolean converted = needsConversion(file.name());
+            if (converted) {
+                String key = hash + "#" + file.index();
+                String failure = conversionFailures.get(key);
+                if (failure != null) {
+                    notConverted.add(failure);
+                    continue;
+                }
+                Path convertedCopy = convertedCopyOf(root, hash, file);
+                if (converting.contains(key) || !Files.exists(convertedCopy)) {
+                    if (converting.add(key)) {
+                        conversions.submit(() -> convert(key, source, convertedCopy));
+                    }
+                    stillConverting++;
+                    continue;
+                }
+                importFrom = convertedCopy;
+            }
+
+            String mediaType = file.name().toLowerCase(Locale.ROOT).endsWith(".mp3") ? "MUSIC" : "VIDEO";
             MediaManagerService.ImportedMedia result = mediaManager.importLinkedFile(
-                    source, download.getAddedBy(),
+                    importFrom, download.getAddedBy(),
                     titleForFile(download, file.name()),
                     "Imported from a torrent",
                     download.isPublic(), mediaType,
                     download.getSource());
-            torrentDatabase.recordImportedFile(download.getInfoHash(), file.index(),
+            torrentDatabase.recordImportedFile(hash, file.index(),
                     result.mediaFile().getId(), result.mediaFile().getFilePath());
-            movedAny |= !result.hardLinked();
+            if (converted) {
+                // The library now has the .mp4 under its own name; the waiting-room name goes.
+                removeConvertedCopy(importFrom);
+            } else {
+                movedAny |= !result.hardLinked();
+            }
             imported++;
         }
 
-        if (imported == 0) {
+        if (stillConverting > 0) {
+            return; // Stays IMPORTING; the next tick imports what has finished converting.
+        }
+        if (imported == 0 && notConverted.isEmpty()) {
             return; // Nothing finished yet after all; try again next tick.
         }
-        torrentDatabase.updateStatus(download.getInfoHash(), TorrentDownload.Status.COMPLETED,
-                movedAny ? "Imported by moving the files, so this torrent can no longer seed." : null);
+        if (imported == 0) {
+            fail(download, notConverted.get(0));
+            return;
+        }
+        List<String> notes = new ArrayList<>();
+        if (movedAny) {
+            notes.add("Imported by moving the files, so this torrent can no longer seed.");
+        }
+        if (!notConverted.isEmpty()) {
+            notes.add(notConverted.size() + " file(s) could not be converted to .mp4. " + notConverted.get(0));
+        }
+        torrentDatabase.updateStatus(hash, TorrentDownload.Status.COMPLETED,
+                notes.isEmpty() ? null : String.join(" ", notes));
+    }
+
+    /** Runs on the conversion thread. Remembers a failure so the reconciler stops waiting for it. */
+    private void convert(String key, Path source, Path convertedCopy) {
+        try {
+            videoConverter.convert(source, convertedCopy);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            log.error("Could not convert {}: {}", source, e.getMessage());
+            conversionFailures.put(key, e.getMessage() == null ? e.toString() : e.getMessage());
+        } finally {
+            converting.remove(key);
+        }
+    }
+
+    /**
+     * Where the .mp4 made from a torrent's .mkv waits to be imported: a "converted" folder beside
+     * qBittorrent's save folder, so it is on the same drive and importing it is a hard link.
+     */
+    static Path convertedCopyOf(Path saveFolder, String hash, QBittorrentClient.TorrentFile file) {
+        String name = file.name().substring(file.name().lastIndexOf('/') + 1);
+        String withoutExtension = name.contains(".") ? name.substring(0, name.lastIndexOf('.')) : name;
+        Path torrentsFolder = saveFolder.toAbsolutePath().getParent();
+        return torrentsFolder.resolve(CONVERTED_FOLDER).resolve(hash).resolve(String.valueOf(file.index()))
+                .resolve(withoutExtension + ".mp4");
+    }
+
+    private void removeConvertedCopy(Path convertedCopy) {
+        try {
+            Files.deleteIfExists(convertedCopy);
+            Files.deleteIfExists(convertedCopy.getParent());
+            Files.deleteIfExists(convertedCopy.getParent().getParent());
+        } catch (IOException e) {
+            // A folder still holding another file of the torrent stays; it goes with the last one.
+            log.debug("Converted copy folder kept: {}", e.getMessage());
+        }
     }
 
     // ── deleting ─────────────────────────────────────────────────────────────────────
@@ -501,6 +598,11 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
         return ALLOWED_EXTENSIONS.stream().anyMatch(name::endsWith);
     }
 
+    static boolean needsConversion(String filename) {
+        String name = filename.toLowerCase(Locale.ROOT);
+        return CONVERTED_EXTENSIONS.stream().anyMatch(name::endsWith);
+    }
+
     static void validateTorrentFile(byte[] data) {
         if (data.length > MAX_TORRENT_FILE_BYTES) {
             throw new TorrentRejected("That .torrent file is too large to be real.");
@@ -566,6 +668,41 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
                 + "Check your torrent list in a minute before adding it again.");
     }
 
+    /**
+     * A player adding a torrent of theirs that failed again gets a fresh try: the failed entry is
+     * forgotten, and nothing in qBittorrent is touched. Anything else Lexicon already has is refused.
+     */
+    private void forgetFailedOrRefuse(TorrentDownload existing, int userId) {
+        if (!isRetryableFailure(existing, userId)) {
+            throw alreadyAdded(existing);
+        }
+        torrentDatabase.delete(existing.getInfoHash());
+    }
+
+    /**
+     * The same player's failed torrent with no files in the library. One that imported files keeps
+     * its entry, because deleting it would cut those files off from the torrent that seeds them.
+     */
+    private boolean isRetryableFailure(TorrentDownload existing, int userId) {
+        return existing.getStatus() == TorrentDownload.Status.FAILED
+                && existing.getAddedBy() == userId
+                && torrentDatabase.findImportedFiles(existing.getInfoHash()).isEmpty();
+    }
+
+    private boolean alreadyInQbittorrent(String hash) {
+        if (hash == null) {
+            return false;
+        }
+        try {
+            return !qbittorrent.byHashes(List.of(hash)).isEmpty();
+        } catch (IOException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     /** The refusal for a torrent Lexicon already has, finished or not. */
     private static TorrentRejected alreadyAdded(TorrentDownload existing) {
         if (existing.getStatus() == TorrentDownload.Status.FAILED) {
@@ -576,12 +713,7 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
                 + existing.getStatus().name().toLowerCase(Locale.ROOT) + ").");
     }
 
-    /**
-     * The v1 info hash of a .torrent file: the SHA-1 of its bencoded {@code info} value, the
-     * same hash qBittorrent reports. Null when the file cannot be read that far (or is a
-     * v2-only torrent, whose hash qBittorrent shortens differently); that only skips the early
-     * duplicate check, and qBittorrent still judges the file itself.
-     */
+
     static String infoHashOf(byte[] torrent) {
         try {
             if (torrent.length < 2 || torrent[0] != 'd') {
@@ -675,10 +807,7 @@ public class TorrentDownloadService implements MediaManager.TorrentCleanup {
 
     private void requireFreeSpace(long incomingBytes) {
         try {
-            // The drive torrents download to, which with more than one media drive need not be
-            // the base path's: .../PHYSICALDRIVE2p1/lexicon-storage/torrents/complete against
-            // the mount point WSL reports, /mnt/wsl/PHYSICALDRIVE2p1.
-            String base = saveRoot.replace('\\', '/');
+             String base = saveRoot.replace('\\', '/');
             long free = diskUsageService.listPhysicalDriveVolumes().stream()
                     .filter(volume -> base.contains(volume.mountPoint))
                     .mapToLong(volume -> volume.freeBytes)

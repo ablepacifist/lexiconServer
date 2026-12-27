@@ -25,11 +25,6 @@ import java.util.Map;
 
 /**
  * Torrent downloads into Lexicon.
- *
- * Thin by design: validation, filtering, qBittorrent and the import all live in
- * {@link TorrentDownloadService}. Authentication comes from the security config's catch-all
- * ({@code /api/**} requires ROLE_USER), and {@code IdentityGuard} pins the {@code userId}
- * parameter to the signed-in session, so one user cannot queue or cancel as another.
  */
 @RestController
 @RequestMapping("/api/torrents")
@@ -58,7 +53,7 @@ public class TorrentController {
 
     /**
      * Queue a torrent: either a .torrent upload or a magnet / .torrent link.
-     * Only .mp3 and .mp4 files inside it are ever downloaded.
+     * Only .mp3, .mp4 and .mkv files inside it are ever downloaded.
      */
     @PostMapping(consumes = {"multipart/form-data", "application/x-www-form-urlencoded"})
     public ResponseEntity<Map<String, Object>> submit(
@@ -94,7 +89,7 @@ public class TorrentController {
             return ResponseEntity.ok(response);
 
         } catch (TorrentDownloadService.TorrentRejected e) {
-            // Everything the user can act on: no VPN, no space, wrong file, no mp3/mp4.
+            // Everything the user can act on: no VPN, no space, wrong file, no media files.
             return error(HttpStatus.BAD_REQUEST, e.getMessage());
         } catch (Exception e) {
             log.error("Torrent submit failed", e);
