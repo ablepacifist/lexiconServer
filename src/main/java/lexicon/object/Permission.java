@@ -26,5 +26,7 @@ public enum Permission {
     /** Game server admin: stop, restart now, logs, console, approve restart requests (GTW bridge). */
     GAMESERVER_ADMIN,
     /** Read the transcripts of recordings such as D&amp;D sessions, and edit, delete or redo their summaries (Lexicon). */
-    MANAGE_RECORDINGS
+    MANAGE_RECORDINGS,
+    /** See and control the smart lights (Lexicon). */
+    MANAGE_LIGHTS
 }
