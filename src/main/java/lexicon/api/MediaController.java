@@ -3,7 +3,6 @@ package lexicon.api;
 import lexicon.logic.MediaManagerService;
 import lexicon.object.MediaFile;
 import lexicon.object.StreamResult;
-import lexicon.service.OptimizedFileStorageService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.HttpStatus;
@@ -33,9 +32,6 @@ public class MediaController {
 
     @Autowired
     private MediaManagerService mediaManager;
-
-    @Autowired
-    private OptimizedFileStorageService fileStorageService;
 
     /**
      * Upload a media file
@@ -315,8 +311,8 @@ public class MediaController {
                 }
                 String filePath = mediaFile.getFilePath();
                 if (filePath != null && !filePath.isEmpty()) {
-                    long fileSize = fileStorageService.getFileSize(filePath);
-                    InputStream inputStream = fileStorageService.getFileInputStream(filePath);
+                    long fileSize = mediaManager.getFileSize(filePath);
+                    InputStream inputStream = mediaManager.getFileInputStream(filePath);
                     if (inputStream == null) {
                         log.error("STREAM id={} — InputStream NULL for path: {}", id, filePath);
                         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
@@ -376,7 +372,7 @@ public class MediaController {
     @GetMapping("/storage-info")
     public ResponseEntity<?> getStorageInfo() {
         try {
-            return ResponseEntity.ok(fileStorageService.getStorageInfo());
+            return ResponseEntity.ok(mediaManager.getStorageInfo());
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error reading storage: " + e.getMessage());
         }

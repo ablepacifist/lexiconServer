@@ -7,6 +7,8 @@ import lexicon.object.MediaType;
 import lexicon.object.Playlist;
 import lexicon.object.PlaylistItem;
 import lexicon.utils.DatabaseConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 import com.zaxxer.hikari.HikariConfig;
@@ -18,6 +20,8 @@ import java.util.List;
 
 @Repository
 public class HSQLPlaylistDatabase implements IPlaylistDatabase {
+
+    private static final Logger log = LoggerFactory.getLogger(HSQLPlaylistDatabase.class);
 
     private final String DATABASE_URL = DatabaseConfig.url();
     private final HikariDataSource dataSource;
@@ -78,10 +82,9 @@ public class HSQLPlaylistDatabase implements IPlaylistDatabase {
                 "FOREIGN KEY (media_file_id) REFERENCES media_files(id) ON DELETE CASCADE)";
             stmt.execute(createPlaylistItemsTable);
             
-            System.out.println("✓ Playlist database schema initialized successfully");
+            log.info("Playlist database schema initialized successfully");
         } catch (SQLException e) {
-            System.err.println("Error initializing playlist schema:");
-            e.printStackTrace();
+            log.error("Error initializing playlist schema", e);
         }
 
         // Add indexes for performance
@@ -89,9 +92,9 @@ public class HSQLPlaylistDatabase implements IPlaylistDatabase {
             try { stmt.execute("CREATE INDEX IF NOT EXISTS idx_playlists_created_by ON playlists(created_by)"); } catch (SQLException ignored) {}
             try { stmt.execute("CREATE INDEX IF NOT EXISTS idx_playlists_public ON playlists(is_public)"); } catch (SQLException ignored) {}
             try { stmt.execute("CREATE INDEX IF NOT EXISTS idx_playlist_items_playlist ON playlist_items(playlist_id, position)"); } catch (SQLException ignored) {}
-            System.out.println("✓ Playlist indexes verified");
+            log.info("Playlist indexes verified");
         } catch (SQLException e) {
-            System.err.println("Error creating playlist indexes: " + e.getMessage());
+            log.warn("Error creating playlist indexes: {}", e.getMessage());
         }
     }
     
@@ -120,7 +123,7 @@ public class HSQLPlaylistDatabase implements IPlaylistDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return -1;
     }
@@ -139,7 +142,7 @@ public class HSQLPlaylistDatabase implements IPlaylistDatabase {
                 return mapResultSetToPlaylist(rs);
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return null;
     }
@@ -185,7 +188,7 @@ public class HSQLPlaylistDatabase implements IPlaylistDatabase {
                 items.add(item);
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         playlist.setItems(items);
         return playlist;
@@ -206,7 +209,7 @@ public class HSQLPlaylistDatabase implements IPlaylistDatabase {
                 playlists.add(mapResultSetToPlaylist(rs));
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return playlists;
     }
@@ -228,7 +231,7 @@ public class HSQLPlaylistDatabase implements IPlaylistDatabase {
                 playlists.add(p);
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return playlists;
     }
@@ -248,7 +251,7 @@ public class HSQLPlaylistDatabase implements IPlaylistDatabase {
             
             return stmt.executeUpdate() > 0;
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return false;
     }
@@ -264,7 +267,7 @@ public class HSQLPlaylistDatabase implements IPlaylistDatabase {
             stmt.setInt(1, playlistId);
             return stmt.executeUpdate() > 0;
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return false;
     }
@@ -282,7 +285,7 @@ public class HSQLPlaylistDatabase implements IPlaylistDatabase {
             
             return stmt.executeUpdate() > 0;
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return false;
     }
@@ -299,7 +302,7 @@ public class HSQLPlaylistDatabase implements IPlaylistDatabase {
             
             return stmt.executeUpdate() > 0;
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return false;
     }
@@ -323,7 +326,7 @@ public class HSQLPlaylistDatabase implements IPlaylistDatabase {
                 items.add(item);
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return items;
     }
@@ -341,7 +344,7 @@ public class HSQLPlaylistDatabase implements IPlaylistDatabase {
             
             return stmt.executeUpdate() > 0;
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return false;
     }
@@ -359,12 +362,12 @@ public class HSQLPlaylistDatabase implements IPlaylistDatabase {
                 return true;
             } catch (SQLException e) {
                 conn.rollback();
-                e.printStackTrace();
+                log.error("Database error", e);
             } finally {
                 conn.setAutoCommit(true);
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return false;
     }
@@ -421,7 +424,7 @@ public class HSQLPlaylistDatabase implements IPlaylistDatabase {
                 results.add(mf);
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return results;
     }
@@ -441,7 +444,7 @@ public class HSQLPlaylistDatabase implements IPlaylistDatabase {
             ResultSet rs = stmt.executeQuery();
             return rs.next();
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return false;
     }

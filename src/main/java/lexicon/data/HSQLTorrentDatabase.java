@@ -6,6 +6,8 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lexicon.object.TorrentDownload;
 import lexicon.utils.DatabaseConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Connection;
@@ -21,6 +23,7 @@ import java.util.Optional;
 @Repository
 public class HSQLTorrentDatabase implements ITorrentDatabase {
 
+    private static final Logger log = LoggerFactory.getLogger(HSQLTorrentDatabase.class);
     private final HikariDataSource dataSource;
 
     public HSQLTorrentDatabase() {
@@ -75,19 +78,18 @@ public class HSQLTorrentDatabase implements ITorrentDatabase {
                 "link_path VARCHAR(1000), " +
                 "PRIMARY KEY (info_hash, file_index))");
 
-            System.out.println("✓ Torrent database schema initialized successfully");
+            log.info("Torrent database schema initialized successfully");
         } catch (SQLException e) {
-            System.err.println("Error initializing torrent schema:");
-            e.printStackTrace();
+            log.error("Error initializing torrent schema", e);
         }
 
         try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
             try { stmt.execute("CREATE INDEX IF NOT EXISTS idx_torrent_downloads_user ON torrent_downloads(added_by)"); } catch (SQLException ignored) {}
             try { stmt.execute("CREATE INDEX IF NOT EXISTS idx_torrent_downloads_status ON torrent_downloads(status)"); } catch (SQLException ignored) {}
             try { stmt.execute("CREATE INDEX IF NOT EXISTS idx_torrent_files_media ON torrent_files(media_file_id)"); } catch (SQLException ignored) {}
-            System.out.println("✓ Torrent indexes verified");
+            log.info("Torrent indexes verified");
         } catch (SQLException e) {
-            System.err.println("Error creating torrent indexes: " + e.getMessage());
+            log.error("Error creating torrent indexes: {}", e.getMessage(), e);
         }
     }
 
@@ -111,7 +113,7 @@ public class HSQLTorrentDatabase implements ITorrentDatabase {
                     : Timestamp.valueOf(download.getCompletedAt()));
             stmt.executeUpdate();
         } catch (SQLException e) {
-            System.err.println("Error saving torrent " + download.getInfoHash() + ": " + e.getMessage());
+            log.error("Error saving torrent {}: {}", download.getInfoHash(), e.getMessage(), e);
         }
     }
 
@@ -128,7 +130,7 @@ public class HSQLTorrentDatabase implements ITorrentDatabase {
             stmt.setString(4, infoHash);
             stmt.executeUpdate();
         } catch (SQLException e) {
-            System.err.println("Error updating torrent " + infoHash + ": " + e.getMessage());
+            log.error("Error updating torrent {}: {}", infoHash, e.getMessage(), e);
         }
     }
 
@@ -141,7 +143,7 @@ public class HSQLTorrentDatabase implements ITorrentDatabase {
                 return rs.next() ? Optional.of(read(rs)) : Optional.empty();
             }
         } catch (SQLException e) {
-            System.err.println("Error reading torrent " + infoHash + ": " + e.getMessage());
+            log.error("Error reading torrent {}: {}", infoHash, e.getMessage(), e);
             return Optional.empty();
         }
     }
@@ -168,7 +170,7 @@ public class HSQLTorrentDatabase implements ITorrentDatabase {
                 return rs.next() ? rs.getInt(1) : 0;
             }
         } catch (SQLException e) {
-            System.err.println("Error counting torrents for user " + userId + ": " + e.getMessage());
+            log.error("Error counting torrents for user {}: {}", userId, e.getMessage(), e);
             return 0;
         }
     }
@@ -185,7 +187,7 @@ public class HSQLTorrentDatabase implements ITorrentDatabase {
                 stmt.executeUpdate();
             }
         } catch (SQLException e) {
-            System.err.println("Error deleting torrent " + infoHash + ": " + e.getMessage());
+            log.error("Error deleting torrent {}: {}", infoHash, e.getMessage(), e);
         }
     }
 
@@ -201,7 +203,7 @@ public class HSQLTorrentDatabase implements ITorrentDatabase {
             stmt.setString(4, linkPath);
             stmt.executeUpdate();
         } catch (SQLException e) {
-            System.err.println("Error recording torrent file " + infoHash + "#" + fileIndex + ": " + e.getMessage());
+            log.error("Error recording torrent file {}#{}: {}", infoHash, fileIndex, e.getMessage(), e);
         }
     }
 
@@ -214,7 +216,7 @@ public class HSQLTorrentDatabase implements ITorrentDatabase {
                 return rs.next() ? Optional.of(readFile(rs)) : Optional.empty();
             }
         } catch (SQLException e) {
-            System.err.println("Error reading torrent file for media " + mediaFileId + ": " + e.getMessage());
+            log.error("Error reading torrent file for media {}: {}", mediaFileId, e.getMessage(), e);
             return Optional.empty();
         }
     }
@@ -231,7 +233,7 @@ public class HSQLTorrentDatabase implements ITorrentDatabase {
                 }
             }
         } catch (SQLException e) {
-            System.err.println("Error listing torrent files for " + infoHash + ": " + e.getMessage());
+            log.error("Error listing torrent files for {}: {}", infoHash, e.getMessage(), e);
         }
         return files;
     }
@@ -244,7 +246,7 @@ public class HSQLTorrentDatabase implements ITorrentDatabase {
             stmt.setInt(2, fileIndex);
             stmt.executeUpdate();
         } catch (SQLException e) {
-            System.err.println("Error deleting torrent file " + infoHash + "#" + fileIndex + ": " + e.getMessage());
+            log.error("Error deleting torrent file {}#{}: {}", infoHash, fileIndex, e.getMessage(), e);
         }
     }
 
@@ -264,7 +266,7 @@ public class HSQLTorrentDatabase implements ITorrentDatabase {
                 }
             }
         } catch (SQLException e) {
-            System.err.println("Error querying torrents: " + e.getMessage());
+            log.error("Error querying torrents: {}", e.getMessage(), e);
         }
         return downloads;
     }

@@ -1,5 +1,7 @@
 package lexicon.api;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import lexicon.logic.ChunkedUploadService;
 import lexicon.logic.ChunkedUploadProgressTracker;
 import lexicon.object.ChunkedUpload;
@@ -23,6 +25,8 @@ import java.util.Set;
 @RequestMapping("/api/media/chunked")
 @CrossOrigin(origins = "*")
 public class ChunkedUploadController {
+
+    private static final Logger log = LoggerFactory.getLogger(ChunkedUploadController.class);
 
     @Autowired
     private ChunkedUploadService chunkedUploadService;
@@ -194,26 +198,25 @@ public class ChunkedUploadController {
      */
     @PostMapping("/finalize/{uploadId}")
     public ResponseEntity<Map<String, Object>> finalizeUpload(@PathVariable String uploadId) {
-        System.out.println("🔒 Finalize request received for uploadId: " + uploadId);
+        log.info("Finalize request received for uploadId: {}", uploadId);
         try {
             Map<String, Object> result = chunkedUploadService.finalizeUpload(uploadId);
-            System.out.println("✅ Finalize successful for uploadId: " + uploadId);
+            log.info("Finalize successful for uploadId: {}", uploadId);
             return ResponseEntity.ok(result);
         } catch (IllegalArgumentException e) {
-            System.out.println("❌ Finalize failed (not found): " + e.getMessage());
+            log.warn("Finalize failed (not found): {}", e.getMessage());
             Map<String, Object> error = new HashMap<>();
             error.put("success", false);
             error.put("message", e.getMessage());
             return ResponseEntity.badRequest().body(error);
         } catch (IllegalStateException e) {
-            System.out.println("❌ Finalize failed (bad state): " + e.getMessage());
+            log.warn("Finalize failed (bad state): {}", e.getMessage());
             Map<String, Object> error = new HashMap<>();
             error.put("success", false);
             error.put("message", e.getMessage());
             return ResponseEntity.badRequest().body(error);
         } catch (Exception e) {
-            System.out.println("❌ Finalize failed (exception): " + e.getMessage());
-            e.printStackTrace();
+            log.error("Finalize failed for uploadId: {}", uploadId, e);
             Map<String, Object> error = new HashMap<>();
             error.put("success", false);
             error.put("message", "Failed to finalize upload: " + e.getMessage());

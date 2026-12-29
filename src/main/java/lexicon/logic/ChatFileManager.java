@@ -3,6 +3,8 @@ package lexicon.logic;
 import lexicon.data.IChatFileDatabase;
 import lexicon.object.ChatFile;
 import lexicon.service.OptimizedFileStorageService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -20,6 +22,8 @@ import java.util.*;
 
 @Service
 public class ChatFileManager implements ChatFileManagerService {
+
+    private static final Logger log = LoggerFactory.getLogger(ChatFileManager.class);
 
     private static final long MAX_FILE_SIZE = 8 * 1024 * 1024; // 8MB
     private static final int THUMBNAIL_MAX_WIDTH = 400;
@@ -64,7 +68,7 @@ public class ChatFileManager implements ChatFileManagerService {
             long size = Files.exists(target) ? Files.size(target) : 0;
             return Files.deleteIfExists(target) ? size : 0;
         } catch (java.io.IOException e) {
-            System.err.println("Could not delete chat file " + target + ": " + e.getMessage());
+            log.warn("Could not delete chat file {}: {}", target, e.getMessage());
             return 0;
         }
     }
@@ -126,7 +130,7 @@ public class ChatFileManager implements ChatFileManagerService {
             }
         } catch (IOException e) {
             // Non-fatal: we can serve without dimensions/thumbnail
-            System.err.println("Failed to read image dimensions: " + e.getMessage());
+            log.warn("Failed to read image dimensions: {}", e.getMessage());
         }
 
         // Build and persist ChatFile record

@@ -1,6 +1,8 @@
 package lexicon.data;
 
 import lexicon.utils.DatabaseConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
@@ -23,11 +25,13 @@ import java.util.stream.Collectors;
 @Component
 public class DatabaseInitializer {
 
+    private static final Logger log = LoggerFactory.getLogger(DatabaseInitializer.class);
+
     private final String DATABASE_URL = DatabaseConfig.url();
     
     @PostConstruct
     public void initializeSchema() {
-        System.out.println("Initializing Lexicon media database schema...");
+        log.info("Initializing Lexicon media database schema...");
         try {
             // Read schema.sql from resources
             ClassPathResource resource = new ClassPathResource("schema.sql");
@@ -45,12 +49,11 @@ public class DatabaseInitializer {
                     stmt.execute(statement);
                 }
                 
-                System.out.println("✓ Lexicon media database schema initialized successfully");
+                log.info("Lexicon media database schema initialized successfully");
             }
             
         } catch (Exception e) {
-            System.err.println("⚠ Warning: Could not initialize database schema: " + e.getMessage());
-            e.printStackTrace();
+            log.warn("Could not initialize database schema: {}", e.getMessage(), e);
             // Don't throw - let the application start anyway
         }
     }

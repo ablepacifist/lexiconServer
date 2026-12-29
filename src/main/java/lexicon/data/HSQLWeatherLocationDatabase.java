@@ -4,6 +4,8 @@ import jakarta.annotation.PostConstruct;
 import lexicon.object.WeatherLocation;
 import lexicon.object.WeatherUnits;
 import lexicon.utils.DatabaseConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Connection;
@@ -23,6 +25,7 @@ import java.util.List;
 @Repository
 public class HSQLWeatherLocationDatabase implements IWeatherLocationDatabase {
 
+    private static final Logger log = LoggerFactory.getLogger(HSQLWeatherLocationDatabase.class);
     private final String databaseUrl = DatabaseConfig.url();
 
     private Connection getConnection() throws SQLException {
@@ -42,7 +45,7 @@ public class HSQLWeatherLocationDatabase implements IWeatherLocationDatabase {
                     + "updated_at TIMESTAMP NOT NULL, "
                     + "FOREIGN KEY (player_id) REFERENCES PUBLIC.PLAYERS(id) ON DELETE CASCADE)");
         } catch (SQLException e) {
-            System.err.println("Could not initialize the weather location table: " + e.getMessage());
+            log.error("Could not initialize the weather location table: {}", e.getMessage(), e);
         }
     }
 

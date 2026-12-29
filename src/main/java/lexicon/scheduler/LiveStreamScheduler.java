@@ -1,6 +1,7 @@
 package lexicon.scheduler;
 
 import lexicon.object.LiveStreamState;
+import lexicon.service.LiveStreamBroadcaster;
 import lexicon.service.LiveStreamService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,6 +22,9 @@ public class LiveStreamScheduler {
     
     @Autowired
     private LiveStreamService liveStreamService;
+
+    @Autowired
+    private LiveStreamBroadcaster broadcaster;
     
     // Track last known state per channel to avoid redundant broadcasts
     private final ConcurrentHashMap<String, Integer> lastBroadcastMediaId = new ConcurrentHashMap<>();
@@ -49,7 +53,7 @@ public class LiveStreamScheduler {
     @Scheduled(fixedRate = 30000)
     public void sendHeartbeat() {
         try {
-            liveStreamService.sendHeartbeatToAll();
+            broadcaster.sendHeartbeatToAll();
         } catch (Exception e) {
             logger.debug("Heartbeat error: {}", e.getMessage());
         }
@@ -85,7 +89,7 @@ public class LiveStreamScheduler {
             // Only broadcast if media or start time changed
             if (lastMediaId == null || lastMediaId != currentMediaId ||
                 lastStart == null || lastStart != currentStart) {
-                liveStreamService.broadcastStateChange(channel);
+                broadcaster.broadcastStateChange(channel);
                 lastBroadcastMediaId.put(channel, currentMediaId);
                 lastBroadcastStartTime.put(channel, currentStart);
             }

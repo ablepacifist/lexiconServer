@@ -110,4 +110,10 @@ public interface MediaManagerService {
     /** The registered media file, and whether the hard link was made (false = it was moved). */
     record ImportedMedia(MediaFile mediaFile, boolean hardLinked) {
     }
+
+    long getFileSize(String filePath);
+
+    java.io.InputStream getFileInputStream(String filePath);
+
+    Map<String, Object> getStorageInfo();
 }

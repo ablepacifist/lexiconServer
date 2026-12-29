@@ -1,5 +1,7 @@
 package lexicon.api;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import lexicon.logic.MobileTokenService;
 import lexicon.logic.PlayerManagerService;
 import lexicon.object.Player;
@@ -28,6 +30,8 @@ import java.io.IOException;
 @Component
 @Order(MobileTokenAuthFilter.ORDER)
 public class MobileTokenAuthFilter implements Filter {
+
+    private static final Logger log = LoggerFactory.getLogger(MobileTokenAuthFilter.class);
 
     /**
      * Ahead of Spring Security's chain, which Boot registers at -100
@@ -79,7 +83,7 @@ public class MobileTokenAuthFilter implements Filter {
                 }
             } catch (Exception e) {
                 // Never fail the request on token trouble — fall through unauthenticated
-                System.err.println("Mobile token authentication error: " + e.getMessage());
+                log.warn("Mobile token authentication error: {}", e.getMessage());
             }
         }
 

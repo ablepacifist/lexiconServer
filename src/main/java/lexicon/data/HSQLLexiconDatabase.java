@@ -3,6 +3,8 @@ package lexicon.data;
 import lexicon.object.Player;
 import lexicon.utils.DatabaseConfig;
 import jakarta.annotation.PostConstruct;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Repository;
 
 import java.sql.*;
@@ -16,7 +18,8 @@ import java.util.*;
 @Repository
 public class HSQLLexiconDatabase implements ILexiconDatabase {
 
-    // Connect to the same database as Alchemy server for unified user system
+    private static final Logger log = LoggerFactory.getLogger(HSQLLexiconDatabase.class);
+
     private final String DATABASE_URL = DatabaseConfig.url();
     
     private Connection getConnection() throws SQLException {
@@ -65,7 +68,7 @@ public class HSQLLexiconDatabase implements ILexiconDatabase {
                 return 1;
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
             return 1;
         }
     }
@@ -83,7 +86,7 @@ public class HSQLLexiconDatabase implements ILexiconDatabase {
                 stmt.executeUpdate();
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
             throw new RuntimeException("Failed to add player: " + e.getMessage(), e);
         }
     }
@@ -111,7 +114,7 @@ public class HSQLLexiconDatabase implements ILexiconDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return null;
     }
@@ -139,7 +142,7 @@ public class HSQLLexiconDatabase implements ILexiconDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return null;
     }
@@ -168,7 +171,7 @@ public class HSQLLexiconDatabase implements ILexiconDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return null;
     }
@@ -196,7 +199,7 @@ public class HSQLLexiconDatabase implements ILexiconDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return players;
     }
@@ -217,7 +220,7 @@ public class HSQLLexiconDatabase implements ILexiconDatabase {
                 stmt.executeUpdate();
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
     }
     
@@ -230,7 +233,7 @@ public class HSQLLexiconDatabase implements ILexiconDatabase {
                 stmt.executeUpdate();
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
     }
     
@@ -267,7 +270,7 @@ public class HSQLLexiconDatabase implements ILexiconDatabase {
                 conn.setAutoCommit(true);
             }
         } catch (SQLException e) {
-            System.err.println("Could not delete account " + playerId + ": " + e.getMessage());
+            log.error("Could not delete account {}: {}", playerId, e.getMessage());
             return false;
         }
     }
@@ -287,7 +290,7 @@ public class HSQLLexiconDatabase implements ILexiconDatabase {
                 stmt.executeUpdate();
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
     }
 
@@ -301,7 +304,7 @@ public class HSQLLexiconDatabase implements ILexiconDatabase {
                 stmt.executeUpdate();
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
     }
     
@@ -314,7 +317,7 @@ public class HSQLLexiconDatabase implements ILexiconDatabase {
             stmt.setInt(2, playerId);
             stmt.executeUpdate();
         } catch (SQLException e) {
-            System.err.println("Could not record activity for player id " + playerId + ": " + e.getMessage());
+            log.error("Could not record activity for player id {}: {}", playerId, e.getMessage());
         }
     }
 
@@ -335,7 +338,7 @@ public class HSQLLexiconDatabase implements ILexiconDatabase {
                         toLocal(rs.getTimestamp("last_active_date"))));
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return rows;
     }
@@ -353,7 +356,7 @@ public class HSQLLexiconDatabase implements ILexiconDatabase {
                 return rs.next() ? rs.getString("role") : null;
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
             return null;
         }
     }
@@ -379,7 +382,7 @@ public class HSQLLexiconDatabase implements ILexiconDatabase {
                 return rs.next() ? rs.getInt(1) : 0;
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
             return 0;
         }
     }

@@ -10,6 +10,8 @@ import lexicon.config.StorageProperties;
 import lexicon.service.DriveWakeRetry;
 import lexicon.service.OptimizedFileStorageService;
 import lexicon.service.UploadProgressService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -39,7 +41,9 @@ import org.springframework.scheduling.annotation.Scheduled;
  */
 @Service
 public class ChunkedUploadService {
-    
+
+    private static final Logger log = LoggerFactory.getLogger(ChunkedUploadService.class);
+
     @Autowired
     private MediaManagerService mediaManager;
     
@@ -110,16 +114,16 @@ public class ChunkedUploadService {
                     } else {
                         Files.deleteIfExists(staleEntry);
                     }
-                    System.out.println("🧹 Cleaned up stale temp entry: " + staleEntry.getFileName());
+                    log.info("Cleaned up stale temp entry: {}", staleEntry.getFileName());
                 } catch (IOException e) {
-                    System.err.println("⚠️ Could not delete stale temp entry " + staleEntry + ": " + e.getMessage());
+                    log.warn("Could not delete stale temp entry {}: {}", staleEntry, e.getMessage());
                 }
             }
             if (!stale.isEmpty()) {
-                System.out.println("🧹 Orphaned temp cleanup removed " + stale.size() + " entries.");
+                log.info("Orphaned temp cleanup removed {} entries", stale.size());
             }
         } catch (IOException e) {
-            System.err.println("⚠️ Orphaned temp cleanup failed: " + e.getMessage());
+            log.warn("Orphaned temp cleanup failed: {}", e.getMessage());
         }
     }
     
@@ -154,7 +158,7 @@ public class ChunkedUploadService {
             throw new RuntimeException("Failed to create chunk directory for upload: " + e.getMessage());
         }
         
-        System.out.println("🚀 Initialized chunked upload: " + filename + " (" + totalSize + " bytes, " + totalChunks + " chunks)");
+        log.info("Initialized chunked upload: {} ({} bytes, {} chunks)", filename, totalSize, totalChunks);
         
         return upload;
     }
@@ -181,7 +185,7 @@ public class ChunkedUploadService {
         
         // Check if chunk already uploaded
         if (upload.getUploadedChunks().contains(chunkNumber)) {
-            System.out.println("⚠️ Chunk " + chunkNumber + " already uploaded for " + uploadId);
+            log.info("Chunk {} already uploaded for {}", chunkNumber, uploadId);
             return true; // Already have this chunk
         }
         
@@ -207,29 +211,26 @@ public class ChunkedUploadService {
             upload.setLastActivity(LocalDateTime.now());
             
             // Update progress tracking
-            System.out.println("📤 Uploaded chunk " + (chunkNumber + 1) + "/" + upload.getTotalChunks() + " for " + upload.getOriginalFilename());
-            
+            log.info("Uploaded chunk {}/{} for {}", chunkNumber + 1, upload.getTotalChunks(), upload.getOriginalFilename());
+
             // Update enhanced progress tracking with WebSocket
             long bytesUploaded = (long) upload.getUploadedChunks().size() * upload.getChunkSize();
             uploadProgressService.updateProgress(uploadId, bytesUploaded, upload.getTotalSize(), "uploading");
-            
-            System.out.println("📦 Uploaded chunk " + chunkNumber + "/" + (upload.getTotalChunks() - 1) + 
-                             " for " + upload.getOriginalFilename() + " (" + upload.getProgress() + "%)");
-            
+
+            log.info("Uploaded chunk {}/{} for {} ({}%)", chunkNumber, upload.getTotalChunks() - 1, upload.getOriginalFilename(), upload.getProgress());
+
             // Check if upload is complete
             if (upload.isComplete()) {
                 upload.setStatus(ChunkedUploadStatus.ASSEMBLING);
-                System.out.println("🔄 All chunks uploaded for " + upload.getOriginalFilename() + ", assembling file...");
-                System.out.println("✅ All chunks uploaded for " + upload.getOriginalFilename() + ", ready for assembly");
-                
+                log.info("All chunks uploaded for {}, assembling file", upload.getOriginalFilename());
+
                 // Start assembly in background
                 new Thread(() -> {
                     try {
                         assembleChunks(uploadId);
                     } catch (Exception e) {
-                        System.err.println("❌ Failed to assemble chunks for " + uploadId + ": " + e.getMessage());
+                        log.error("Failed to assemble chunks for {}: {}", uploadId, e.getMessage());
                         upload.setStatus(ChunkedUploadStatus.FAILED);
-                        System.err.println("❌ Upload failed for " + uploadId + ": " + e.getMessage());
                     }
                 }).start();
             }
@@ -257,9 +258,7 @@ public class ChunkedUploadService {
         }
         
         upload.setStatus(ChunkedUploadStatus.ASSEMBLING);
-        System.out.println("🔧 Assembling " + upload.getTotalChunks() + " chunks for " + upload.getOriginalFilename() + "...");
-        
-        System.out.println("🔧 Assembling " + upload.getTotalChunks() + " chunks for " + upload.getOriginalFilename());
+        log.info("Assembling {} chunks for {}", upload.getTotalChunks(), upload.getOriginalFilename());
         
         // Create temporary file for assembly
         Path tempFile = Paths.get(storageProperties.getTempChunksPath(), uploadId + "_assembled");
@@ -297,10 +296,9 @@ public class ChunkedUploadService {
         
         // Skip file-level checksum for large files (too slow over WSL UNC, and chunks were already verified)
         
-        System.out.println("✅ Successfully assembled " + upload.getOriginalFilename() + " (" + assembledSize + " bytes)");
-        
+        log.info("Successfully assembled {} ({} bytes)", upload.getOriginalFilename(), assembledSize);
+
         upload.setStatus(ChunkedUploadStatus.COMPLETED);
-        System.out.println("✅ File assembled successfully for " + upload.getOriginalFilename() + ", ready for finalization");
     }
     
     /**
@@ -309,19 +307,18 @@ public class ChunkedUploadService {
      * with progress info — the caller can poll for completion.
      */
     public Map<String, Object> finalizeUpload(String uploadId) throws Exception {
-        System.out.println("🔧 Finalizing upload: " + uploadId);
+        log.info("Finalizing upload: {}", uploadId);
         ChunkedUpload upload = activeUploads.get(uploadId);
         if (upload == null) {
-            System.out.println("❌ Upload session not found in activeUploads: " + uploadId);
-            System.out.println("   Active uploads: " + activeUploads.keySet());
+            log.error("Upload session not found in activeUploads: {} (active: {})", uploadId, activeUploads.keySet());
             throw new IllegalArgumentException("Upload session not found: " + uploadId);
         }
-        
-        System.out.println("📊 Upload status: " + upload.getStatus());
-        
+
+        log.info("Upload status: {}", upload.getStatus());
+
         // If assembly is still running, wait briefly then return status
         if (upload.getStatus() == ChunkedUploadStatus.ASSEMBLING) {
-            System.out.println("⏳ Assembly in progress, waiting briefly...");
+            log.info("Assembly in progress, waiting briefly...");
             int maxWaitSeconds = 60; // Wait at most 60s (safely under Cloudflare's 100s limit)
             int waitedSeconds = 0;
             while (upload.getStatus() == ChunkedUploadStatus.ASSEMBLING && waitedSeconds < maxWaitSeconds) {
@@ -329,7 +326,7 @@ public class ChunkedUploadService {
                     Thread.sleep(1000);
                     waitedSeconds++;
                     if (waitedSeconds % 10 == 0) {
-                        System.out.println("⏳ Still waiting for assembly... (" + waitedSeconds + "s)");
+                        log.info("Still waiting for assembly... ({}s)", waitedSeconds);
                     }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
@@ -344,7 +341,7 @@ public class ChunkedUploadService {
                 response.put("message", "File is still being assembled. Try again in a few seconds.");
                 return response;
             }
-            System.out.println("✅ Done waiting. Final status: " + upload.getStatus());
+            log.info("Done waiting. Final status: {}", upload.getStatus());
         }
         
         if (upload.getStatus() != ChunkedUploadStatus.COMPLETED) {
@@ -377,10 +374,7 @@ public class ChunkedUploadService {
                 upload.getMediaType()
             );
             
-            System.out.println("🎉 Finalized chunked upload: " + mediaFile.getFilename() + " (ID: " + mediaFile.getId() + ")");
-            
-            // Mark as completed in progress tracker
-            System.out.println("🎉 Upload completed successfully: " + uploadId);
+            log.info("Finalized chunked upload: {} (ID: {})", mediaFile.getFilename(), mediaFile.getId());
             
             // Cleanup temporary files
             cleanupUpload(uploadId);
@@ -405,7 +399,7 @@ public class ChunkedUploadService {
         if (upload != null) {
             upload.setStatus(ChunkedUploadStatus.CANCELLED);
             cleanupUpload(uploadId);
-            System.out.println("🗑️ Cancelled upload: " + uploadId);
+            log.info("Cancelled upload: {}", uploadId);
             return true;
         }
         return false;
@@ -433,7 +427,7 @@ public class ChunkedUploadService {
             activeUploads.remove(uploadId);
             
         } catch (IOException e) {
-            System.err.println("⚠️ Failed to cleanup upload " + uploadId + ": " + e.getMessage());
+            log.warn("Failed to cleanup upload {}: {}", uploadId, e.getMessage());
         }
     }
     

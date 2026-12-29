@@ -4,30 +4,26 @@ import lexicon.data.ILiveStreamDatabase;
 import lexicon.data.IMediaDatabase;
 import lexicon.data.IPlaylistDatabase;
 import lexicon.object.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.stream.Collectors;
 
 /**
- * Service for managing the live stream with per-channel support.
- * Each channel ("music" or "video") has independent state, queue, and SSE connections.
+ * Service for managing the live stream queue and playback state per channel.
  */
 @Service
 public class LiveStreamService {
-    
+
+    private static final Logger log = LoggerFactory.getLogger(LiveStreamService.class);
+
     @Autowired
     private ILiveStreamDatabase liveStreamDb;
     
@@ -40,14 +36,11 @@ public class LiveStreamService {
     @Autowired
     private lexicon.logic.NotificationManagerService notificationService;
 
+    @Autowired
+    private LiveStreamBroadcaster broadcaster;
+
     private final Random random = new Random();
-    
-    // Per-channel SSE emitters
-    private final ConcurrentHashMap<String, CopyOnWriteArrayList<SseEmitter>> channelEmitters = new ConcurrentHashMap<>();
-    
-    // Executor for async SSE broadcasts
-    private final ExecutorService broadcastExecutor = Executors.newFixedThreadPool(4);
-    
+
     // Per-channel media cache
     private final ConcurrentHashMap<String, List<MediaFile>> channelMediaCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> channelCacheTime = new ConcurrentHashMap<>();
@@ -59,29 +52,25 @@ public class LiveStreamService {
     
     @jakarta.annotation.PostConstruct
     public void initializeStream() {
-        // Initialize emitter lists for both channels
-        channelEmitters.put("music", new CopyOnWriteArrayList<>());
-        channelEmitters.put("video", new CopyOnWriteArrayList<>());
         mediaEndedLocks.put("music", new Object());
         mediaEndedLocks.put("video", new Object());
-        
+
         // Run initialization in background thread
         new Thread(() -> {
             try {
-                System.out.println("Initializing live stream channels...");
+                log.info("Initializing live stream channels...");
                 for (String channel : new String[]{"music", "video"}) {
                     LiveStreamState state = liveStreamDb.getStreamState(channel);
                     if (state.getCurrentMediaId() == 0) {
-                        System.out.println("No media playing on " + channel + " channel, selecting first...");
+                        log.info("No media playing on {} channel, selecting first...", channel);
                         selectAndPlayNextMediaFast(channel);
-                        System.out.println(channel + " channel initialized");
+                        log.info("{} channel initialized", channel);
                     } else {
-                        System.out.println(channel + " channel already has media ID: " + state.getCurrentMediaId());
+                        log.info("{} channel already has media ID: {}", channel, state.getCurrentMediaId());
                     }
                 }
             } catch (Exception e) {
-                System.err.println("Error initializing streams: " + e.getMessage());
-                e.printStackTrace();
+                log.error("Error initializing streams", e);
             }
         }, "LiveStream-Init").start();
     }
@@ -94,6 +83,19 @@ public class LiveStreamService {
     
     public List<LiveStreamQueue> getQueue(String channel) {
         return liveStreamDb.getQueueItemsLightweight(channel);
+    }
+
+    public List<LiveStreamQueue> getQueueWindow(String channel, int windowSize) {
+        List<LiveStreamQueue> full = getQueue(channel);
+        if (full == null || full.isEmpty()) return List.of();
+        int playingIndex = 0;
+        for (int i = 0; i < full.size(); i++) {
+            if (full.get(i).getStatus() == LiveStreamQueue.QueueStatus.PLAYING) {
+                playingIndex = i;
+                break;
+            }
+        }
+        return full.subList(playingIndex, Math.min(full.size(), playingIndex + windowSize));
     }
     
     public LiveStreamQueue addToQueue(String channel, int userId, int mediaFileId) {
@@ -118,8 +120,8 @@ public class LiveStreamService {
         }
         
         int queueId = liveStreamDb.addToQueue(channel, mediaFileId, userId);
-        broadcastQueueChange(channel);
-        
+        broadcaster.broadcastQueueChange(channel);
+
         LiveStreamQueue result = new LiveStreamQueue();
         result.setId(queueId);
         result.setChannel(channel);
@@ -161,7 +163,7 @@ public class LiveStreamService {
         }
         
         if (added > 0) {
-            broadcastQueueChange(channel);
+            broadcaster.broadcastQueueChange(channel);
         }
         return added;
     }
@@ -187,7 +189,7 @@ public class LiveStreamService {
         
         boolean removed = liveStreamDb.removeFromQueue(channel, queueId);
         if (removed) {
-            broadcastQueueChange(channel);
+            broadcaster.broadcastQueueChange(channel);
         }
         return removed;
     }
@@ -196,11 +198,11 @@ public class LiveStreamService {
     
     public boolean voteSkip(String channel, int userId) {
         long start = System.currentTimeMillis();
-        System.out.println("[SKIP:" + channel + "] Starting skip vote for user " + userId);
+        log.info("[SKIP:{}] Starting skip vote for user {}", channel, userId);
         
         Integer currentQueueId = liveStreamDb.getCurrentPlayingQueueId(channel);
         if (currentQueueId == null) {
-            System.out.println("[SKIP:" + channel + "] No currently playing item");
+            log.info("[SKIP:{}] No currently playing item", channel);
             return false;
         }
         
@@ -214,9 +216,9 @@ public class LiveStreamService {
         
         if (voteCount >= state.getRequiredSkipVotes()) {
             skipToNextFast(channel, currentQueueId);
-            broadcastStateChange(channel);
-            broadcastQueueChange(channel);
-            System.out.println("[SKIP:" + channel + "] Total time: " + (System.currentTimeMillis() - start) + "ms");
+            broadcaster.broadcastStateChange(channel);
+            broadcaster.broadcastQueueChange(channel);
+            log.info("[SKIP:{}] Total time: {}ms", channel, System.currentTimeMillis() - start);
             return true;
         }
         
@@ -240,11 +242,11 @@ public class LiveStreamService {
             Long lastTime = lastMediaEndedTime.get(channel);
             
             if (lastTime != null && now - lastTime < 3000) {
-                System.out.println("[MEDIA_ENDED:" + channel + "] Ignoring duplicate call (within 3s)");
+                log.info("[MEDIA_ENDED:{}] Ignoring duplicate call (within 3s)", channel);
                 return;
             }
             
-            System.out.println("[MEDIA_ENDED:" + channel + "] Media ended, advancing...");
+            log.info("[MEDIA_ENDED:{}] Media ended, advancing...", channel);
             
             Integer currentQueueId = liveStreamDb.getCurrentPlayingQueueId(channel);
             if (currentQueueId != null) {
@@ -254,9 +256,9 @@ public class LiveStreamService {
             
             selectAndPlayNextMediaFast(channel);
             lastMediaEndedTime.put(channel, System.currentTimeMillis());
-            
-            broadcastStateChange(channel);
-            broadcastQueueChange(channel);
+
+            broadcaster.broadcastStateChange(channel);
+            broadcaster.broadcastQueueChange(channel);
         }
     }
     
@@ -288,8 +290,8 @@ public class LiveStreamService {
             liveStreamDb.updateQueueStatus(nextItem.getId(), LiveStreamQueue.QueueStatus.PLAYING);
             liveStreamDb.setCurrentMedia(channel, nextItem.getMediaFileId(), 0);
             liveStreamDb.clearSkipVotesForItem(nextItem.getId());
-            broadcastStateChange(channel);
-            broadcastQueueChange(channel);
+            broadcaster.broadcastStateChange(channel);
+            broadcaster.broadcastQueueChange(channel);
             maybeNotifyNowPlaying(channel, nextItem.getMediaFileId());
         } else {
             // Queue empty: pick random media of the correct type for this channel
@@ -298,8 +300,8 @@ public class LiveStreamService {
                 int queueId = liveStreamDb.addToQueue(channel, randomMediaId, 0);
                 liveStreamDb.updateQueueStatus(queueId, LiveStreamQueue.QueueStatus.PLAYING);
                 liveStreamDb.setCurrentMedia(channel, randomMediaId, 0);
-                broadcastStateChange(channel);
-                broadcastQueueChange(channel);
+                broadcaster.broadcastStateChange(channel);
+                broadcaster.broadcastQueueChange(channel);
                 maybeNotifyNowPlaying(channel, randomMediaId);
             }
         }
@@ -319,7 +321,7 @@ public class LiveStreamService {
                     ? media.getTitle() : media.getOriginalFilename();
             notificationService.notifyNowPlaying(title, "/music-stream");
         } catch (Exception e) {
-            System.err.println("Failed to send now-playing notification: " + e.getMessage());
+            log.error("Failed to send now-playing notification: {}", e.getMessage());
         }
     }
     
@@ -366,10 +368,10 @@ public class LiveStreamService {
             
             channelMediaCache.put(channel, eligibleMedia);
             channelCacheTime.put(channel, System.currentTimeMillis());
-            System.out.println("Media cache rebuilt for " + channel + ": " + eligibleMedia.size() + " items");
+            log.info("Media cache rebuilt for {}: {} items", channel, eligibleMedia.size());
             
         } catch (Exception e) {
-            System.err.println("Error building media cache for " + channel + ": " + e.getMessage());
+            log.error("Error building media cache for {}: {}", channel, e.getMessage());
             List<MediaFile> stale = channelMediaCache.get(channel);
             if (stale != null) {
                 return stale;
@@ -383,7 +385,7 @@ public class LiveStreamService {
         try {
             return playlistDb.isMediaInAnyPublicPlaylist(mediaFileId);
         } catch (Exception e) {
-            System.err.println("Error checking public playlists: " + e.getMessage());
+            log.error("Error checking public playlists: {}", e.getMessage());
         }
         return false;
     }
@@ -406,118 +408,4 @@ public class LiveStreamService {
         }
     }
     
-    // ===== SSE Management =====
-    
-    public void registerEmitter(String channel, SseEmitter emitter) {
-        channelEmitters.computeIfAbsent(channel, k -> new CopyOnWriteArrayList<>()).add(emitter);
-    }
-    
-    public void unregisterEmitter(String channel, SseEmitter emitter) {
-        CopyOnWriteArrayList<SseEmitter> emitters = channelEmitters.get(channel);
-        if (emitters != null) {
-            emitters.remove(emitter);
-        }
-    }
-
-    /**
-     * Send a lightweight heartbeat comment to all SSE connections across all channels.
-     * This prevents Cloudflare and other proxies from dropping idle connections.
-     */
-    public void sendHeartbeatToAll() {
-        for (Map.Entry<String, CopyOnWriteArrayList<SseEmitter>> entry : channelEmitters.entrySet()) {
-            CopyOnWriteArrayList<SseEmitter> emitters = entry.getValue();
-            if (emitters == null || emitters.isEmpty()) continue;
-
-            List<SseEmitter> deadEmitters = new ArrayList<>();
-            for (SseEmitter emitter : emitters) {
-                try {
-                    emitter.send(SseEmitter.event()
-                            .name("heartbeat")
-                            .data("ping"));
-                } catch (Exception e) {
-                    deadEmitters.add(emitter);
-                }
-            }
-            if (!deadEmitters.isEmpty()) {
-                emitters.removeAll(deadEmitters);
-            }
-        }
-    }
-    
-    private void sendUpdateToClients(String channel, String eventType, Object data) {
-        CopyOnWriteArrayList<SseEmitter> emitters = channelEmitters.get(channel);
-        if (emitters == null || emitters.isEmpty()) return;
-        
-        List<SseEmitter> deadEmitters = new ArrayList<>();
-        
-        Map<String, Object> eventData = new HashMap<>();
-        eventData.put("type", eventType);
-        eventData.put("data", data);
-        
-        for (SseEmitter emitter : emitters) {
-            try {
-                emitter.send(SseEmitter.event()
-                        .name(eventType)
-                        .data(eventData));
-            } catch (IllegalStateException e) {
-                deadEmitters.add(emitter);
-            } catch (Exception e) {
-                deadEmitters.add(emitter);
-            }
-        }
-        
-        if (!deadEmitters.isEmpty()) {
-            emitters.removeAll(deadEmitters);
-        }
-    }
-    
-    public void broadcastStateChange(String channel) {
-        broadcastExecutor.submit(() -> {
-            try {
-                LiveStreamState state = liveStreamDb.getStreamState(channel);
-                
-                Map<String, Object> stateData = new HashMap<>();
-                stateData.put("id", state.getId());
-                stateData.put("channel", channel);
-                stateData.put("currentMediaId", state.getCurrentMediaId());
-                stateData.put("currentMedia", state.getCurrentMedia());
-                stateData.put("currentStartTime", state.getCurrentStartTime());
-                stateData.put("currentPositionMs", state.getCurrentPositionMs());
-                stateData.put("totalSkipVotes", state.getTotalSkipVotes());
-                stateData.put("requiredSkipVotes", state.getRequiredSkipVotes());
-                stateData.put("timestamp", System.currentTimeMillis());
-                
-                sendUpdateToClients(channel, "state-update", stateData);
-            } catch (Exception e) {
-                System.err.println("Error broadcasting state change for " + channel + ": " + e.getMessage());
-            }
-        });
-    }
-    
-    public void broadcastQueueChange(String channel) {
-        broadcastExecutor.submit(() -> {
-            try {
-                List<LiveStreamQueue> fullQueue = liveStreamDb.getQueueItemsLightweight(channel);
-                
-                List<LiveStreamQueue> minimalQueue = new ArrayList<>();
-                if (fullQueue != null && !fullQueue.isEmpty()) {
-                    int playingIndex = -1;
-                    for (int i = 0; i < fullQueue.size(); i++) {
-                        if (fullQueue.get(i).getStatus() == LiveStreamQueue.QueueStatus.PLAYING) {
-                            playingIndex = i;
-                            break;
-                        }
-                    }
-                    
-                    int startIdx = Math.max(0, playingIndex == -1 ? 0 : playingIndex);
-                    int endIdx = Math.min(fullQueue.size(), startIdx + 11);
-                    minimalQueue = fullQueue.subList(startIdx, endIdx);
-                }
-                
-                sendUpdateToClients(channel, "queue-update", minimalQueue);
-            } catch (Exception e) {
-                System.err.println("Error broadcasting queue change for " + channel + ": " + e.getMessage());
-            }
-        });
-    }
 }

@@ -2,6 +2,8 @@ package lexicon.logic;
 
 import lexicon.data.IRememberMeDatabase;
 import lexicon.object.RememberMeToken;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -17,6 +19,7 @@ import java.util.Base64;
 @Service
 public class RememberMeManager implements RememberMeManagerService {
 
+    private static final Logger log = LoggerFactory.getLogger(RememberMeManager.class);
     private static final int TOKEN_VALIDITY_DAYS = 30;
 
     private final IRememberMeDatabase database;
@@ -74,7 +77,7 @@ public class RememberMeManager implements RememberMeManagerService {
     public void cleanupExpiredTokens() {
         int deleted = database.deleteExpired();
         if (deleted > 0) {
-            System.out.println("Cleaned up " + deleted + " expired remember-me tokens");
+            log.info("Cleaned up {} expired remember-me tokens", deleted);
         }
     }
 

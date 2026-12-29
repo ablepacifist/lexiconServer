@@ -1,5 +1,6 @@
 package lexicon.api;
 
+import lexicon.service.LiveStreamBroadcaster;
 import lexicon.service.LiveStreamService;
 import lexicon.object.LiveStreamQueue;
 import lexicon.object.LiveStreamState;
@@ -28,6 +29,9 @@ public class LiveStreamController {
     @Autowired
     private LiveStreamService liveStreamService;
 
+    @Autowired
+    private LiveStreamBroadcaster broadcaster;
+
     @GetMapping("/state")
     public ResponseEntity<Map<String, Object>> getState(
             @RequestParam(defaultValue = "video") String channel) {
@@ -37,7 +41,9 @@ public class LiveStreamController {
             Map<String, Object> response = new HashMap<>();
             response.put("success", true);
             response.put("state", state);
-            
+            response.put("calculatedPositionMs", state.calculateCurrentPosition());
+            response.put("timestamp", System.currentTimeMillis());
+
             return ResponseEntity.ok(response);
         } catch (Exception e) {
             Map<String, Object> error = new HashMap<>();
@@ -222,7 +228,7 @@ public class LiveStreamController {
         SseEmitter emitter = new SseEmitter(1800000L);
         
         try {
-            liveStreamService.registerEmitter(channel, emitter);
+            broadcaster.registerEmitter(channel, emitter);
             
             // Heartbeat
             emitter.send(SseEmitter.event()
@@ -232,42 +238,30 @@ public class LiveStreamController {
             // Initial state
             LiveStreamState state = liveStreamService.getStreamState(channel);
             List<LiveStreamQueue> fullQueue = liveStreamService.getQueue(channel);
-            
-            List<LiveStreamQueue> minimalQueue = new ArrayList<>();
-            if (fullQueue != null && !fullQueue.isEmpty()) {
-                int playingIndex = -1;
-                for (int i = 0; i < fullQueue.size(); i++) {
-                    if (fullQueue.get(i).getStatus() == LiveStreamQueue.QueueStatus.PLAYING) {
-                        playingIndex = i;
-                        break;
-                    }
-                }
-                int startIdx = Math.max(0, playingIndex == -1 ? 0 : playingIndex);
-                int endIdx = Math.min(fullQueue.size(), startIdx + 6);
-                minimalQueue = fullQueue.subList(startIdx, endIdx);
-            }
-            
+            List<LiveStreamQueue> minimalQueue = liveStreamService.getQueueWindow(channel, 6);
+
             Map<String, Object> initialData = new HashMap<>();
             initialData.put("type", "init");
             initialData.put("channel", channel);
             initialData.put("state", state);
             initialData.put("queue", minimalQueue);
             initialData.put("queueSize", fullQueue != null ? fullQueue.size() : 0);
+            initialData.put("calculatedPositionMs", state.calculateCurrentPosition());
             initialData.put("timestamp", System.currentTimeMillis());
             
             emitter.send(SseEmitter.event()
                     .name("init")
                     .data(initialData));
             
-            emitter.onCompletion(() -> liveStreamService.unregisterEmitter(channel, emitter));
+            emitter.onCompletion(() -> broadcaster.unregisterEmitter(channel, emitter));
             emitter.onTimeout(() -> {
-                liveStreamService.unregisterEmitter(channel, emitter);
+                broadcaster.unregisterEmitter(channel, emitter);
                 emitter.complete();
             });
-            emitter.onError((e) -> liveStreamService.unregisterEmitter(channel, emitter));
-            
+            emitter.onError((e) -> broadcaster.unregisterEmitter(channel, emitter));
+
         } catch (Exception e) {
-            liveStreamService.unregisterEmitter(channel, emitter);
+            broadcaster.unregisterEmitter(channel, emitter);
             emitter.completeWithError(e);
         }
         

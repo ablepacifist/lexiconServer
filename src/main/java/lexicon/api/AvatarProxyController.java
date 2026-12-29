@@ -1,5 +1,7 @@
 package lexicon.api;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.util.LinkedMultiValueMap;
@@ -26,6 +28,8 @@ import java.util.Map;
 @RequestMapping("/api/avatar")
 @CrossOrigin(origins = "*")
 public class AvatarProxyController {
+
+    private static final Logger log = LoggerFactory.getLogger(AvatarProxyController.class);
 
     @Value("${bridge.base-url}")
     private String bridgeBaseUrl;
@@ -75,7 +79,7 @@ public class AvatarProxyController {
             error.put("message", "Bridge returned error: " + e.getStatusCode());
             return ResponseEntity.status(e.getStatusCode()).body(error);
         } catch (Exception e) {
-            System.err.println("Avatar proxy GET error: " + e.getMessage());
+            log.error("Avatar proxy GET error: {}", e.getMessage());
             Map<String, Object> error = new HashMap<>();
             error.put("success", false);
             error.put("message", "Failed to reach avatar service: " + e.getMessage());
@@ -133,7 +137,7 @@ public class AvatarProxyController {
             error.put("message", "Bridge returned error: " + e.getStatusCode());
             return ResponseEntity.status(e.getStatusCode()).body(error);
         } catch (Exception e) {
-            System.err.println("Avatar proxy upload error: " + e.getMessage());
+            log.error("Avatar proxy upload error: {}", e.getMessage());
             Map<String, Object> error = new HashMap<>();
             error.put("success", false);
             error.put("message", "Failed to upload avatar: " + e.getMessage());
@@ -174,7 +178,7 @@ public class AvatarProxyController {
             error.put("message", "Bridge returned error: " + e.getStatusCode());
             return ResponseEntity.status(e.getStatusCode()).body(error);
         } catch (Exception e) {
-            System.err.println("Avatar proxy remove error: " + e.getMessage());
+            log.error("Avatar proxy remove error: {}", e.getMessage());
             Map<String, Object> error = new HashMap<>();
             error.put("success", false);
             error.put("message", "Failed to remove avatar: " + e.getMessage());
@@ -208,7 +212,7 @@ public class AvatarProxyController {
         } catch (HttpClientErrorException e) {
             return ResponseEntity.status(e.getStatusCode()).build();
         } catch (Exception e) {
-            System.err.println("Avatar image proxy error: " + e.getMessage());
+            log.error("Avatar image proxy error: {}", e.getMessage());
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY).build();
         }
     }

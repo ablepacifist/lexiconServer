@@ -5,6 +5,8 @@ import lexicon.logic.PermissionManagerService;
 import lexicon.logic.PlayerManagerService;
 import lexicon.logic.RememberMeManagerService;
 import lexicon.object.Player;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -26,6 +28,7 @@ import java.util.Map;
 @CrossOrigin(origins = "*")
 public class AuthController {
 
+    private static final Logger log = LoggerFactory.getLogger(AuthController.class);
     private static final String COOKIE_NAME = "remember-me";
     private static final int COOKIE_MAX_AGE = 30 * 24 * 60 * 60; // 30 days
 
@@ -111,8 +114,7 @@ public class AuthController {
             return ResponseEntity.ok(resp);
 
         } catch (Exception e) {
-            System.err.println("Login error: " + e.getMessage());
-            e.printStackTrace();
+            log.error("Login error", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body("Login failed. Please try again.");
         }
@@ -161,8 +163,7 @@ public class AuthController {
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         } catch (Exception e) {
-            System.err.println("Registration error: " + e.getMessage());
-            e.printStackTrace();
+            log.error("Registration error", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body("Registration failed: " + e.getMessage());
         }
@@ -226,8 +227,7 @@ public class AuthController {
             return ResponseEntity.ok(userInfo);
 
         } catch (Exception e) {
-            System.err.println("Error in getCurrentUser: " + e.getMessage());
-            e.printStackTrace();
+            log.error("Error in getCurrentUser", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body("Error retrieving current user: " + e.getMessage());
         }

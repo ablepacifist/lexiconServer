@@ -1,6 +1,6 @@
 package lexicon.api;
 
-import lexicon.logic.PlaybackPositionManager;
+import lexicon.logic.PlaybackPositionManagerService;
 import lexicon.object.PlaybackPosition;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -21,7 +21,7 @@ import java.util.Map;
 public class PlaybackPositionController {
 
     @Autowired
-    private PlaybackPositionManager playbackPositionManager;
+    private PlaybackPositionManagerService playbackPositionManager;
 
     /**
      * Save or update playback position

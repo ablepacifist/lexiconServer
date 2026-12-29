@@ -33,6 +33,7 @@ class TorrentDownloadServiceTest {
     @Mock private MediaManager mediaManagerImpl;
     @Mock private WslDiskUsageService diskUsageService;
     @Mock private VpnStatusService vpnStatus;
+    @Mock private BrowserVideoConverter videoConverter;
 
     private StorageProperties storageProperties;
     private TorrentDownloadService service;
@@ -47,7 +48,7 @@ class TorrentDownloadServiceTest {
         when(vpnStatus.tunnelAddress()).thenReturn("10.2.0.2");
         when(diskUsageService.listPhysicalDriveVolumes()).thenReturn(List.of());
         service = new TorrentDownloadService(qbittorrent, torrentDatabase, mediaManager, mediaManagerImpl,
-                storageProperties, diskUsageService, vpnStatus, "//host/share/torrents", 3, 20);
+                storageProperties, diskUsageService, vpnStatus, videoConverter, "//host/share/torrents", 3, 20);
     }
 
     private void healthy() {
@@ -70,12 +71,14 @@ class TorrentDownloadServiceTest {
     // ── the mp3/mp4 rule ─────────────────────────────────────────────────────────────
 
     @Test
-    void onlyMp3AndMp4AreAccepted() {
+    void onlyMp3Mp4AndMkvAreAccepted() {
         assertTrue(TorrentDownloadService.allowed("song.mp3"));
         assertTrue(TorrentDownloadService.allowed("Movie.MP4"));
         assertTrue(TorrentDownloadService.allowed("disc 1/02 - track.mp3"));
+        assertTrue(TorrentDownloadService.allowed("Season 1/Show - S01E01.mkv"));
 
-        assertFalse(TorrentDownloadService.allowed("movie.mkv"));
+        assertFalse(TorrentDownloadService.allowed("movie.avi"));
+        assertFalse(TorrentDownloadService.allowed("subs.srt"));
         assertFalse(TorrentDownloadService.allowed("cover.jpg"));
         assertFalse(TorrentDownloadService.allowed("readme.nfo"));
         assertFalse(TorrentDownloadService.allowed("song.flac"));
@@ -84,6 +87,14 @@ class TorrentDownloadServiceTest {
         assertFalse(TorrentDownloadService.allowed("song.mp3.!qB"));
         // Not a real extension, just a name that mentions one.
         assertFalse(TorrentDownloadService.allowed("mp3 collection/notes.txt"));
+        assertFalse(TorrentDownloadService.allowed("episode.mkv.!qB"));
+    }
+
+    @Test
+    void onlyMkvIsConverted() {
+        assertTrue(TorrentDownloadService.needsConversion("Show - S01E01.MKV"));
+        assertFalse(TorrentDownloadService.needsConversion("movie.mp4"));
+        assertFalse(TorrentDownloadService.needsConversion("song.mp3"));
     }
 
     @Test
@@ -250,9 +261,9 @@ class TorrentDownloadServiceTest {
     }
 
     @Test
-    void aTorrentFileLexiconAlreadyHasIsRefusedBeforeQbittorrentSeesIt() throws Exception {
+    void anotherPlayersFailedTorrentIsRefusedBeforeQbittorrentSeesIt() throws Exception {
         healthy();
-        TorrentDownload existing = new TorrentDownload(SAMPLE_HASH, "lexi-old", "file:x.torrent", "song", 7, null, false);
+        TorrentDownload existing = new TorrentDownload(SAMPLE_HASH, "lexi-old", "file:x.torrent", "song", 8, null, false);
         existing.setStatus(TorrentDownload.Status.FAILED);
         when(torrentDatabase.find(SAMPLE_HASH)).thenReturn(Optional.of(existing));
         TorrentDownloadService.TorrentRequest request = new TorrentDownloadService.TorrentRequest();
@@ -265,6 +276,76 @@ class TorrentDownloadServiceTest {
 
         assertTrue(e.getMessage().contains("Remove it from your torrent list"));
         verify(qbittorrent, never()).addTorrentFile(any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void aPlayersOwnFailedTorrentCanBeAddedAgainWithoutDeletingAnyData() throws Exception {
+        healthy();
+        TorrentDownload failed = new TorrentDownload(HASH, "lexi-old", "magnet", "Some Torrent", 7, null, false);
+        failed.setStatus(TorrentDownload.Status.FAILED);
+        when(torrentDatabase.find(HASH)).thenReturn(Optional.of(failed));
+        when(torrentDatabase.findImportedFiles(HASH)).thenReturn(List.of());
+        when(qbittorrent.byTag(anyString())).thenReturn(List.of(info("stoppedDL", 0)));
+        when(qbittorrent.files(HASH)).thenReturn(List.of(
+                new QBittorrentClient.TorrentFile(0, "episode.mkv", 5_000_000, 1, 0)));
+
+        service.submit(magnetRequest());
+
+        // Only the failed entry goes; qBittorrent's copy is never deleted.
+        verify(torrentDatabase).delete(HASH);
+        verify(qbittorrent, never()).delete(anyString(), anyBoolean());
+        verify(torrentDatabase).save(any());
+        verify(qbittorrent).start(HASH);
+    }
+
+    @Test
+    void aFailedTorrentWithFilesInTheLibraryKeepsItsEntry() throws Exception {
+        healthy();
+        TorrentDownload failed = new TorrentDownload(HASH, "lexi-old", "magnet", "Some Torrent", 7, null, false);
+        failed.setStatus(TorrentDownload.Status.FAILED);
+        when(torrentDatabase.find(HASH)).thenReturn(Optional.of(failed));
+        when(torrentDatabase.findImportedFiles(HASH))
+                .thenReturn(List.of(new TorrentDownload.ImportedFile(HASH, 0, 42, "videos/a.mp4")));
+
+        assertThrows(TorrentDownloadService.TorrentRejected.class, () -> service.submit(magnetRequest()));
+
+        verify(torrentDatabase, never()).delete(anyString());
+        verify(qbittorrent, never()).addTorrentUrl(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void aTorrentAlreadyInQbittorrentIsTakenOverAsItIs() throws Exception {
+        healthy();
+        // Added at the desktop first: qBittorrent refuses the duplicate with a 409.
+        doThrow(new IOException("qBittorrent answered 409: Conflict"))
+                .when(qbittorrent).addTorrentUrl(anyString(), anyString(), anyString());
+        when(qbittorrent.byTag(anyString())).thenReturn(List.of());
+        when(qbittorrent.byHashes(List.of(HASH))).thenReturn(List.of(new QBittorrentClient.TorrentInfo(
+                HASH, "Some Torrent", "downloading", 0.4, 100, 0, 0, "", "//other/drive/complete", 0)));
+        when(qbittorrent.files(HASH)).thenReturn(List.of(
+                new QBittorrentClient.TorrentFile(0, "episode.mkv", 5_000_000, 1, 0.4),
+                new QBittorrentClient.TorrentFile(1, "episode.nfo", 1_000, 1, 1.0)));
+
+        TorrentDownload download = service.submit(magnetRequest());
+
+        assertEquals(HASH, download.getInfoHash());
+        verify(torrentDatabase).save(any());
+        verify(qbittorrent).setFilePriority(HASH, List.of(1), 0);
+        verify(qbittorrent).start(HASH);
+    }
+
+    @Test
+    void aRefusedAddIsStillRefusedWhenQbittorrentDoesNotHaveTheTorrent() throws Exception {
+        healthy();
+        doThrow(new IOException("qBittorrent answered 415: Unsupported"))
+                .when(qbittorrent).addTorrentUrl(anyString(), anyString(), anyString());
+        when(qbittorrent.byHashes(anyList())).thenReturn(List.of());
+
+        TorrentDownloadService.TorrentRejected rejected = assertThrows(
+                TorrentDownloadService.TorrentRejected.class, () -> service.submit(magnetRequest()));
+
+        assertTrue(rejected.getMessage().contains("would not accept it"), rejected.getMessage());
+        verify(torrentDatabase, never()).save(any());
     }
 
     @Test
@@ -382,5 +463,92 @@ class TorrentDownloadServiceTest {
         verify(mediaManager).importLinkedFile(eq(saved.resolve("episode.mp4")), eq(7), anyString(), anyString(),
                 anyBoolean(), eq("VIDEO"), any());
         verify(torrentDatabase).updateStatus(HASH, TorrentDownload.Status.COMPLETED, null);
+    }
+
+    /** A finished one-file .mkv torrent in its own save folder, waiting to be imported. */
+    private java.nio.file.Path finishedMkvTorrent() throws Exception {
+        java.nio.file.Path torrents = java.nio.file.Files.createTempDirectory("torrents");
+        java.nio.file.Path saved = java.nio.file.Files.createDirectories(torrents.resolve("complete"));
+        java.nio.file.Files.write(saved.resolve("Show - S01E01.mkv"), new byte[]{1});
+        TorrentDownload importing = new TorrentDownload(HASH, "lexi-tag", "magnet:?xt=urn:btih:" + HASH,
+                "Show", 7, "VIDEO", false);
+        importing.setStatus(TorrentDownload.Status.IMPORTING);
+        when(torrentDatabase.findActive()).thenReturn(List.of(importing));
+        when(qbittorrent.byHashes(anyList())).thenReturn(List.of(new QBittorrentClient.TorrentInfo(
+                HASH, "Show", "stalledUP", 1.0, 100, 0, 0, "lexi-tag", saved.toString(), 0)));
+        when(qbittorrent.files(HASH)).thenReturn(List.of(
+                new QBittorrentClient.TorrentFile(0, "Show - S01E01.mkv", 1, 1, 1.0)));
+        when(torrentDatabase.findImportedFiles(HASH)).thenReturn(List.of());
+        return saved;
+    }
+
+    private static void waitFor(java.util.function.BooleanSupplier condition) throws InterruptedException {
+        for (int attempt = 0; attempt < 200 && !condition.getAsBoolean(); attempt++) {
+            Thread.sleep(25);
+        }
+        assertTrue(condition.getAsBoolean(), "timed out");
+    }
+
+    @Test
+    void anMkvIsConvertedThenItsMp4IsImportedAndTheMkvKeepsSeeding() throws Exception {
+        java.nio.file.Path saved = finishedMkvTorrent();
+        java.nio.file.Path mkv = saved.resolve("Show - S01E01.mkv");
+        java.nio.file.Path mp4 = TorrentDownloadService.convertedCopyOf(saved, HASH,
+                new QBittorrentClient.TorrentFile(0, "Show - S01E01.mkv", 1, 1, 1.0));
+        doAnswer(call -> {
+            java.nio.file.Path target = call.getArgument(1);
+            java.nio.file.Files.createDirectories(target.getParent());
+            java.nio.file.Files.write(target, new byte[]{2});
+            return null;
+        }).when(videoConverter).convert(any(), any());
+        MediaFile media = new MediaFile();
+        media.setId(42);
+        when(mediaManager.importLinkedFile(any(), anyInt(), anyString(), anyString(), anyBoolean(), anyString(), any()))
+                .thenReturn(new MediaManagerService.ImportedMedia(media, true));
+
+        service.reconcile();
+        // First tick: the conversion is queued, nothing is imported, and the torrent waits.
+        waitFor(() -> java.nio.file.Files.exists(mp4));
+        verify(videoConverter).convert(mkv, mp4);
+        verify(mediaManager, never()).importLinkedFile(any(), anyInt(), anyString(), anyString(), anyBoolean(), anyString(), any());
+        verify(torrentDatabase, never()).updateStatus(eq(HASH), eq(TorrentDownload.Status.COMPLETED), any());
+
+        // Let the conversion thread finish forgetting the key before the next tick.
+        Thread.sleep(100);
+        service.reconcile();
+
+        verify(mediaManager).importLinkedFile(eq(mp4), eq(7), eq("Show - S01E01"), anyString(),
+                anyBoolean(), eq("VIDEO"), any());
+        verify(torrentDatabase).recordImportedFile(eq(HASH), eq(0), eq(42), any());
+        verify(torrentDatabase).updateStatus(HASH, TorrentDownload.Status.COMPLETED, null);
+        assertTrue(java.nio.file.Files.exists(mkv), "the .mkv stays for qBittorrent to seed");
+        assertFalse(java.nio.file.Files.exists(mp4), "the waiting copy goes once the library has it");
+        verify(videoConverter, times(1)).convert(any(), any());
+    }
+
+    @Test
+    void aConversionThatFailsIsReportedRatherThanWaitedForForever() throws Exception {
+        finishedMkvTorrent();
+        doThrow(new IOException("ffmpeg could not convert Show - S01E01.mkv: Invalid data"))
+                .when(videoConverter).convert(any(), any());
+
+        service.reconcile();
+        waitFor(() -> mockingDetails(videoConverter).getInvocations().size() == 1);
+        Thread.sleep(100);
+        service.reconcile();
+
+        verify(torrentDatabase).updateStatus(eq(HASH), eq(TorrentDownload.Status.FAILED),
+                contains("Invalid data"));
+        verify(mediaManager, never()).importLinkedFile(any(), anyInt(), anyString(), anyString(), anyBoolean(), anyString(), any());
+    }
+
+    @Test
+    void theConvertedCopyWaitsBesideTheSaveFolderOnTheSameDrive() {
+        java.nio.file.Path saved = java.nio.file.Paths.get("//host/share/lexicon-storage/torrents/complete");
+        java.nio.file.Path copy = TorrentDownloadService.convertedCopyOf(saved, HASH,
+                new QBittorrentClient.TorrentFile(3, "Show/Season 1/Show - S01E04.mkv", 1, 1, 1.0));
+
+        assertEquals(java.nio.file.Paths.get("//host/share/lexicon-storage/torrents/converted/" + HASH + "/3/Show - S01E04.mp4"),
+                copy);
     }
 }

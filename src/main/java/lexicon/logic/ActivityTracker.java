@@ -1,6 +1,8 @@
 package lexicon.logic;
 
 import lexicon.data.ILexiconDatabase;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -15,6 +17,8 @@ import java.util.function.LongSupplier;
  */
 @Service
 public class ActivityTracker implements ActivityTrackerService {
+
+    private static final Logger log = LoggerFactory.getLogger(ActivityTracker.class);
 
     static final long WRITE_INTERVAL_MS = 5 * 60 * 1000L;
 
@@ -43,7 +47,7 @@ public class ActivityTracker implements ActivityTrackerService {
             database.updatePlayerLastActive(playerId, LocalDateTime.now());
         } catch (Exception e) {
             // Best effort: activity tracking must never fail a request.
-            System.err.println("Could not record activity for player id " + playerId + ": " + e.getMessage());
+            log.warn("Could not record activity for player id {}: {}", playerId, e.getMessage());
         }
     }
 

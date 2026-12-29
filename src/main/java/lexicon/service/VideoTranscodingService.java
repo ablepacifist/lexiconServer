@@ -1,5 +1,7 @@
 package lexicon.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import java.io.BufferedReader;
 import java.io.File;
@@ -16,6 +18,7 @@ import java.util.List;
 @Service
 public class VideoTranscodingService {
 
+    private static final Logger log = LoggerFactory.getLogger(VideoTranscodingService.class);
     private static final String FFMPEG_COMMAND = "ffmpeg";
     
     /**
@@ -29,7 +32,7 @@ public class VideoTranscodingService {
             int exitCode = process.waitFor();
             return exitCode == 0;
         } catch (Exception e) {
-            System.err.println("FFmpeg not found: " + e.getMessage());
+            log.warn("FFmpeg not found: {}", e.getMessage());
             return false;
         }
     }
@@ -44,15 +47,15 @@ public class VideoTranscodingService {
      */
     public boolean transcodeVideo(String inputPath, String outputPath, int maxWidth) {
         if (!isFFmpegAvailable()) {
-            System.err.println("FFmpeg is not available, skipping transcoding");
+            log.warn("FFmpeg is not available, skipping transcoding");
             return false;
         }
 
         try {
             List<String> command = buildFFmpegCommand(inputPath, outputPath, maxWidth);
             
-            System.out.println("Starting transcoding: " + inputPath);
-            System.out.println("Command: " + String.join(" ", command));
+            log.info("Starting transcoding: {}", inputPath);
+            log.debug("Command: {}", String.join(" ", command));
             
             ProcessBuilder processBuilder = new ProcessBuilder(command);
             processBuilder.redirectErrorStream(true);
@@ -65,10 +68,10 @@ public class VideoTranscodingService {
                         new InputStreamReader(process.getInputStream()))) {
                     String line;
                     while ((line = reader.readLine()) != null) {
-                        System.out.println("FFmpeg: " + line);
+                        log.debug("FFmpeg: {}", line);
                     }
                 } catch (Exception e) {
-                    e.printStackTrace();
+                    log.error("Error reading FFmpeg output", e);
                 }
             });
             outputThread.start();
@@ -77,16 +80,15 @@ public class VideoTranscodingService {
             outputThread.join(5000); // Wait up to 5 seconds for output thread
             
             if (exitCode == 0) {
-                System.out.println("Transcoding completed successfully: " + outputPath);
+                log.info("Transcoding completed successfully: {}", outputPath);
                 return true;
             } else {
-                System.err.println("Transcoding failed with exit code: " + exitCode);
+                log.error("Transcoding failed with exit code: {}", exitCode);
                 return false;
             }
-            
+
         } catch (Exception e) {
-            System.err.println("Error during transcoding: " + e.getMessage());
-            e.printStackTrace();
+            log.error("Error during transcoding: {}", e.getMessage(), e);
             return false;
         }
     }

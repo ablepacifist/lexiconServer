@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lexicon.logic.MediaManagerService;
 import lexicon.utils.UrlSafety;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
@@ -19,6 +21,8 @@ import java.util.List;
  */
 @Service
 public class YoutubeImportService {
+
+    private static final Logger log = LoggerFactory.getLogger(YoutubeImportService.class);
 
     @Value("${ytdlp.cookies.path:cookies.txt}")
     private String cookiesPath;
@@ -104,7 +108,7 @@ public class YoutubeImportService {
         String videoUrl = "https://www.youtube.com/watch?v=" + videoId;
         
         if (mediaManager == null) {
-            System.err.println("Playlist import: media manager is not available");
+            log.error("Playlist import: media manager is not available");
             return -1;
         }
         try {
@@ -114,7 +118,7 @@ public class YoutubeImportService {
                 videoUrl, userId, title, "From playlist: " + playlistName, isPublic, mediaType, downloadType);
             return mediaFile != null ? mediaFile.getId() : -1;
         } catch (Exception e) {
-            System.err.println("Playlist import: could not add " + videoUrl + ": " + e.getMessage());
+            log.warn("Playlist import: could not add {}: {}", videoUrl, e.getMessage());
             return -1;
         }
     }

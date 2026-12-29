@@ -1,6 +1,8 @@
 package lexicon.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.concurrent.ConcurrentHashMap;
@@ -11,7 +13,9 @@ import java.util.Map;
  */
 @Service
 public class UploadProgressService {
-    
+
+    private static final Logger log = LoggerFactory.getLogger(UploadProgressService.class);
+
     private final Map<String, UploadProgress> uploadProgress = new ConcurrentHashMap<>();
     private final ObjectMapper objectMapper = new ObjectMapper();
     
@@ -37,8 +41,7 @@ public class UploadProgressService {
         calculateSpeedAndETA(progress);
         
         // Log progress for now (WebSocket support can be added later)
-        System.out.println(String.format("📊 Upload %s: %d%% (%d/%d bytes) - %s", 
-            uploadId, progress.getPercentage(), bytesUploaded, totalBytes, status));
+        log.info("Upload {}: {}% ({}/{} bytes) - {}", uploadId, progress.getPercentage(), bytesUploaded, totalBytes, status);
     }
     
     /**
@@ -51,7 +54,7 @@ public class UploadProgressService {
         progress.setStatus(status);
         progress.setTimestamp(System.currentTimeMillis());
         
-        System.out.println(String.format("📊 Upload %s: %s - %s", uploadId, status, message));
+        log.info("Upload {}: {} - {}", uploadId, status, message);
     }
     
     /**
@@ -71,7 +74,7 @@ public class UploadProgressService {
         progress.setTimestamp(System.currentTimeMillis());
         progress.setCompleted(true);
         
-        System.out.println(String.format("✅ Upload %s completed: %s (%d bytes)", uploadId, filename, fileSize));
+        log.info("Upload {} completed: {} ({} bytes)", uploadId, filename, fileSize);
         
         // Clean up after a delay
         new Thread(() -> {
@@ -95,7 +98,7 @@ public class UploadProgressService {
         progress.setTimestamp(System.currentTimeMillis());
         progress.setFailed(true);
         
-        System.err.println(String.format("❌ Upload %s failed: %s", uploadId, errorMessage));
+        log.error("Upload {} failed: {}", uploadId, errorMessage);
     }
     
     /**

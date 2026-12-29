@@ -2,6 +2,8 @@ package lexicon.service;
 
 import lexicon.logic.MediaManagerService;
 import lexicon.object.MediaFile;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -20,7 +22,9 @@ import java.util.UUID;
  */
 @Service
 public class AsyncDownloadQueueService {
-    
+
+    private static final Logger log = LoggerFactory.getLogger(AsyncDownloadQueueService.class);
+
     @Autowired
     private YtDlpService ytDlpService;
     
@@ -79,7 +83,7 @@ public class AsyncDownloadQueueService {
         // Submit to executor
         downloadExecutor.submit(() -> processDownload(job));
         
-        System.out.println("📥 Queued download job " + jobId + " for URL: " + url);
+        log.info("Queued download job {} for URL: {}", jobId, url);
         
         return jobId;
     }
@@ -119,7 +123,7 @@ public class AsyncDownloadQueueService {
                 progressService.updateProgressWithMessage(job.getJobId(),
                     "Download failed: " + result.getErrorMessage(), "failed");
                 
-                System.err.println("❌ Download failed for job " + job.getJobId() + ": " + result.getErrorMessage());
+                log.error("Download failed for job {}: {}", job.getJobId(), result.getErrorMessage());
                 return;
             }
             
@@ -150,8 +154,7 @@ public class AsyncDownloadQueueService {
             
             progressService.markCompleted(job.getJobId(), mediaFile.getTitle(), mediaFile.getFileSize());
             
-            System.out.println("✅ Download completed for job " + job.getJobId() + 
-                             " -> MediaFile ID: " + mediaFile.getId());
+            log.info("Download completed for job {} -> MediaFile ID: {}", job.getJobId(), mediaFile.getId());
             
         } catch (Exception e) {
             job.setStatus(DownloadStatus.FAILED);
@@ -161,8 +164,7 @@ public class AsyncDownloadQueueService {
             progressService.updateProgressWithMessage(job.getJobId(),
                 "Internal error: " + e.getMessage(), "failed");
             
-            System.err.println("❌ Exception processing download job " + job.getJobId() + ": " + e.getMessage());
-            e.printStackTrace();
+            log.error("Exception processing download job {}", job.getJobId(), e);
         }
     }
     

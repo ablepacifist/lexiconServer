@@ -2,6 +2,8 @@ package lexicon.data;
 
 import lexicon.object.MobileToken;
 import lexicon.utils.DatabaseConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Repository;
 
 import jakarta.annotation.PostConstruct;
@@ -15,6 +17,8 @@ import java.time.LocalDateTime;
  */
 @Repository
 public class HSQLMobileTokenDatabase implements IMobileTokenDatabase {
+
+    private static final Logger log = LoggerFactory.getLogger(HSQLMobileTokenDatabase.class);
 
     private final String DATABASE_URL = DatabaseConfig.url();
 
@@ -42,9 +46,9 @@ public class HSQLMobileTokenDatabase implements IMobileTokenDatabase {
             stmt.execute(tokenIndex);
             stmt.execute(userIndex);
             stmt.execute(expiresIndex);
-            System.out.println("✓ Mobile token table initialized");
+            log.info("Mobile token table initialized");
         } catch (SQLException e) {
-            System.err.println("⚠ Could not initialize mobile token table: " + e.getMessage());
+            log.warn("Could not initialize mobile token table: {}", e.getMessage());
         }
     }
 

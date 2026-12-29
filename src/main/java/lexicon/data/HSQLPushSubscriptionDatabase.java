@@ -2,6 +2,8 @@ package lexicon.data;
 
 import lexicon.object.PushSubscription;
 import lexicon.utils.DatabaseConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Repository;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
@@ -14,6 +16,7 @@ import java.util.List;
 @Repository
 public class HSQLPushSubscriptionDatabase implements IPushSubscriptionDatabase {
 
+    private static final Logger log = LoggerFactory.getLogger(HSQLPushSubscriptionDatabase.class);
     private final String DATABASE_URL = DatabaseConfig.url();
     private final HikariDataSource dataSource;
 
@@ -60,7 +63,7 @@ public class HSQLPushSubscriptionDatabase implements IPushSubscriptionDatabase {
             stmt.setString(5, sub.getUserAgent());
             stmt.executeUpdate();
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
     }
 
@@ -72,7 +75,7 @@ public class HSQLPushSubscriptionDatabase implements IPushSubscriptionDatabase {
             stmt.setString(1, endpoint);
             stmt.executeUpdate();
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
     }
 
@@ -84,7 +87,7 @@ public class HSQLPushSubscriptionDatabase implements IPushSubscriptionDatabase {
             stmt.setInt(1, userId);
             stmt.executeUpdate();
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
     }
 
@@ -101,7 +104,7 @@ public class HSQLPushSubscriptionDatabase implements IPushSubscriptionDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return results;
     }
@@ -117,7 +120,7 @@ public class HSQLPushSubscriptionDatabase implements IPushSubscriptionDatabase {
                 results.add(mapRow(rs));
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return results;
     }

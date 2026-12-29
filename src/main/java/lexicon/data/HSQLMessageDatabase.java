@@ -2,6 +2,8 @@ package lexicon.data;
 
 import lexicon.object.TextMessage;
 import lexicon.utils.DatabaseConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Repository;
 
 import java.sql.*;
@@ -17,6 +19,7 @@ import java.util.List;
 @Repository
 public class HSQLMessageDatabase implements IMessageDatabase {
 
+    private static final Logger log = LoggerFactory.getLogger(HSQLMessageDatabase.class);
     private final String DATABASE_URL = DatabaseConfig.url();
 
     private Connection getConnection() throws SQLException {
@@ -56,7 +59,7 @@ public class HSQLMessageDatabase implements IMessageDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
             throw new RuntimeException("Failed to add message: " + e.getMessage(), e);
         }
         return -1;
@@ -74,7 +77,7 @@ public class HSQLMessageDatabase implements IMessageDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return null;
     }
@@ -104,7 +107,7 @@ public class HSQLMessageDatabase implements IMessageDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return messages;
     }
@@ -120,7 +123,7 @@ public class HSQLMessageDatabase implements IMessageDatabase {
             stmt.setInt(4, userId);
             return stmt.executeUpdate() > 0;
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
             return false;
         }
     }
@@ -135,7 +138,7 @@ public class HSQLMessageDatabase implements IMessageDatabase {
             stmt.setInt(3, userId);
             return stmt.executeUpdate() > 0;
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
             return false;
         }
     }
@@ -164,7 +167,7 @@ public class HSQLMessageDatabase implements IMessageDatabase {
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            log.error("Database error", e);
         }
         return messages;
     }

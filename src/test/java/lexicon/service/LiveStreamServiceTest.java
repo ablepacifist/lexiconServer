@@ -27,9 +27,12 @@ public class LiveStreamServiceTest {
     
     @Mock
     private IPlaylistDatabase playlistDb;
-    
+
+    @Mock
+    private LiveStreamBroadcaster broadcaster;
+
     private LiveStreamService liveStreamService;
-    
+
     @BeforeEach
     void setUp() {
         MockitoAnnotations.openMocks(this);
@@ -38,14 +41,18 @@ public class LiveStreamServiceTest {
             var dbField = LiveStreamService.class.getDeclaredField("liveStreamDb");
             dbField.setAccessible(true);
             dbField.set(liveStreamService, liveStreamDb);
-            
+
             var mediaField = LiveStreamService.class.getDeclaredField("mediaDb");
             mediaField.setAccessible(true);
             mediaField.set(liveStreamService, mediaDb);
-            
+
             var playlistField = LiveStreamService.class.getDeclaredField("playlistDb");
             playlistField.setAccessible(true);
             playlistField.set(liveStreamService, playlistDb);
+
+            var broadcasterField = LiveStreamService.class.getDeclaredField("broadcaster");
+            broadcasterField.setAccessible(true);
+            broadcasterField.set(liveStreamService, broadcaster);
         } catch (Exception e) {
             fail("Failed to inject mocks: " + e.getMessage());
         }

@@ -1,5 +1,7 @@
 package lexicon.api;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import lexicon.logic.PlayerManagerService;
 import lexicon.logic.RememberMeManagerService;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,6 +30,8 @@ import java.util.List;
 @Configuration
 @EnableWebSecurity
 public class LexiconSecurityConfig {
+
+    private static final Logger log = LoggerFactory.getLogger(LexiconSecurityConfig.class);
 
     // hasRole() adds the ROLE_ prefix itself
     private static final String ROLE_USER = "USER";
@@ -185,11 +189,7 @@ public class LexiconSecurityConfig {
             originPatterns.add("http://" + playitHost.trim() + ":*");
         }
 
-        // Log the configured origins for debugging
-        System.out.println("=== CORS Configuration ===");
-        System.out.println("Exact origins: " + exactOrigins);
-        System.out.println("Origin patterns: " + originPatterns);
-        System.out.println("========================");
+        log.info("CORS configuration: exact={}, patterns={}", exactOrigins, originPatterns);
 
         // Set both exact origins and patterns
         if (!exactOrigins.isEmpty()) {
