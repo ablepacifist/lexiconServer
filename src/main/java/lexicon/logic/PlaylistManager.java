@@ -1,6 +1,8 @@
 package lexicon.logic;
 
 import lexicon.data.IPlaylistDatabase;
+import lexicon.object.MediaFile;
+import lexicon.object.MediaType;
 import lexicon.object.Playlist;
 import lexicon.object.PlaylistItem;
 import org.slf4j.Logger;
@@ -117,17 +119,33 @@ public class PlaylistManager implements PlaylistManagerService {
         if (playlist == null) {
             return false;
         }
-        
+
         // Only allow owner to modify
         if (playlist.getCreatedBy() != userId) {
             throw new SecurityException("Not authorized to modify this playlist");
         }
-        
+
+        MediaFile media = mediaManager.getMediaFileById(mediaFileId);
+        if (media == null) {
+            return false;
+        }
+        if (playlist.getMediaType() != null && media.getMediaType() != null
+                && !isCompatible(playlist.getMediaType(), media.getMediaType())) {
+            throw new IllegalArgumentException(
+                    media.getMediaType() + " files cannot be added to a " + playlist.getMediaType() + " playlist");
+        }
+
         // Get current item count to determine position
         List<PlaylistItem> items = playlistDatabase.getPlaylistItems(playlistId);
         int position = items.size();
-        
+
         return playlistDatabase.addItemToPlaylist(playlistId, mediaFileId, position);
+    }
+
+    private boolean isCompatible(MediaType playlistType, MediaType mediaType) {
+        if (playlistType == mediaType) return true;
+        if (playlistType == MediaType.MUSIC && mediaType == MediaType.MUSIC) return true;
+        return false;
     }
     
     public boolean removeItemFromPlaylist(int playlistId, int mediaFileId, int userId) {
