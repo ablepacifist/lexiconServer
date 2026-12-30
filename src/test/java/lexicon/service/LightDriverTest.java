@@ -107,4 +107,19 @@ class LightDriverTest {
         assertThrows(IllegalArgumentException.class, () -> command(null, null, 10, 10, 3000));
         assertThrows(IllegalArgumentException.class, () -> new LightCommand(true, null, null, null, null, Double.NaN));
     }
+
+    @Test
+    void framesAreMarkedForTheTapoBridgeAndFadeOnZigbee() {
+        LightCommand step = new LightCommand(null, 50, 240, 100, null, 0.5);
+        assertEquals(new LightDriver.OutgoingMessage("home/lights/lamp/set",
+                Map.of("frame", true, "brightness", 50, "hue", 240, "saturation", 100)), tapo.frame("lamp", step));
+        assertEquals(0.5, ((Map<?, ?>) zigbee.frame(WHITE, step).payload()).get("transition"));
+    }
+
+    @Test
+    void noticesWhenLexiCommandsATapoBulb() {
+        assertEquals("lamp", tapo.commandedElsewhere("home/lights/lamp/set"));
+        assertNull(tapo.commandedElsewhere("home/lights/lamp/state"));
+        assertNull(zigbee.commandedElsewhere("zigbee2mqtt/desk"));
+    }
 }

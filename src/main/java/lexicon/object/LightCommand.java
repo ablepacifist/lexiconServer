@@ -21,6 +21,18 @@ public record LightCommand(Boolean on, Integer brightness, Integer hue, Integer 
         }
     }
 
+    /** The command that brings a light back to a state it reported earlier. */
+    public static LightCommand toReach(LightState state) {
+        if (!Boolean.TRUE.equals(state.on())) {
+            return new LightCommand(false, null, null, null, null, null);
+        }
+        boolean showsColor = state.hue() != null && state.saturation() != null;
+        Integer kelvin = showsColor || state.colorTemperatureKelvin() == null
+                ? null : Math.max(2000, Math.min(6500, state.colorTemperatureKelvin()));
+        return new LightCommand(true, state.brightness() == null ? null : Math.max(1, state.brightness()),
+                showsColor ? state.hue() : null, showsColor ? state.saturation() : null, kelvin, null);
+    }
+
     private static void requireRange(String label, Number value, int minimum, int maximum) {
         if (value != null && !(value.doubleValue() >= minimum && value.doubleValue() <= maximum)) {
             throw new IllegalArgumentException(label + " must be from " + minimum + " to " + maximum + ".");

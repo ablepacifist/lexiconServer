@@ -1,6 +1,7 @@
 package lexicon.data;
 
 import lexicon.object.LightDevice;
+import lexicon.object.LightScene;
 
 import java.util.List;
 
@@ -14,4 +15,13 @@ public interface ILightingDatabase {
     void updateDevice(LightDevice device);
 
     void deleteDevice(int deviceId);
+
+    List<LightScene> getScenes();
+
+    /** Saves the scene and returns it with its new id. */
+    LightScene insertScene(LightScene scene);
+
+    void updateScene(LightScene scene);
+
+    void deleteScene(int sceneId);
 }

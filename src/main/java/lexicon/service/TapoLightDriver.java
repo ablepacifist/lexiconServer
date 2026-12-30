@@ -19,6 +19,7 @@ public class TapoLightDriver implements LightDriver {
 
     private static final String ROOT = "home/lights/";
     private static final String BRIDGE_STATUS = ROOT + "bridge/status";
+    private static final String COMMAND = "/set";
     private static final int LOWEST_KELVIN = 2500;
 
     private final Set<String> knownAddresses = ConcurrentHashMap.newKeySet();
@@ -30,7 +31,7 @@ public class TapoLightDriver implements LightDriver {
 
     @Override
     public List<String> subscriptions() {
-        return List.of(ROOT + "+/state", BRIDGE_STATUS);
+        return List.of(ROOT + "+/state", ROOT + "+" + COMMAND, BRIDGE_STATUS);
     }
 
     @Override
@@ -72,7 +73,24 @@ public class TapoLightDriver implements LightDriver {
         if (command.colorTemperatureKelvin() != null) {
             payload.put("color_temp", Math.max(LOWEST_KELVIN, command.colorTemperatureKelvin()));
         }
-        return new OutgoingMessage(ROOT + address + "/set", payload);
+        return new OutgoingMessage(ROOT + address + COMMAND, payload);
+    }
+
+    /** The bridge sends a frame straight to the bulb, without an answer, and drops it when a newer one is waiting. */
+    @Override
+    public OutgoingMessage frame(String address, LightCommand command) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("frame", true);
+        putIfSet(payload, "brightness", command.brightness());
+        putIfSet(payload, "hue", command.hue());
+        putIfSet(payload, "saturation", command.saturation());
+        return new OutgoingMessage(ROOT + address + COMMAND, payload);
+    }
+
+    @Override
+    public String commandedElsewhere(String topic) {
+        return topic.startsWith(ROOT) && topic.endsWith(COMMAND)
+                ? topic.substring(ROOT.length(), topic.length() - COMMAND.length()) : null;
     }
 
     private static void putIfSet(Map<String, Object> payload, String key, Object value) {

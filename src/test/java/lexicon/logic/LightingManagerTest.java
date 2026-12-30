@@ -54,6 +54,7 @@ class LightingManagerTest {
         when(permissionManager.hasPermission(ADMIN_ID, Permission.MANAGE_LIGHTS)).thenReturn(true);
         LightingManager created = new LightingManager(database, permissionManager, mqttClient,
                 mock(LightUpdateBroadcaster.class), List.of(new TapoLightDriver(), new ZigbeeLightDriver()));
+        created.attach(mock(LightingManager.ShowControl.class));
         created.start();
         return created;
     }
@@ -116,6 +117,7 @@ class LightingManagerTest {
         assertEquals(200, manager.updateLight(ADMIN_ID, idOf("lamp"), " Desk ", "Office").get("status"));
         assertEquals(400, manager.updateLight(ADMIN_ID, idOf("Desk"), " ", null).get("status"));
         assertEquals(400, manager.updateLight(ADMIN_ID, idOf("Desk"), "Desk", "All").get("status"));
+        assertEquals(400, manager.updateLight(ADMIN_ID, idOf("Desk"), "Desk", "Living/Dining").get("status"));
         manager = newManager();
         assertEquals("Office", light("Desk").get("groupName"));
         assertEquals(false, light("Desk").get("reachable"));

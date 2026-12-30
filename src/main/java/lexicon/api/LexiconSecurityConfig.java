@@ -37,6 +37,7 @@ public class LexiconSecurityConfig {
     private static final String ROLE_USER = "USER";
     private static final String ROLE_SERVICE = "SERVICE";
     private static final String ROLE_LEXI = "LEXI";
+    private static final String ROLE_GAME_LIGHTS = "GAME_LIGHTS";
 
     @Value("${cors.allowed.origins:}")
     private String allowedOrigins;
@@ -60,6 +61,10 @@ public class LexiconSecurityConfig {
     // Shared secret Lexi on the Pi sends as X-Lexi-Token to save its recordings. Empty = recorder routes off.
     @Value("${lexi.tool.token:}")
     private String lexiToken;
+
+    // Shared secret the gaming PC sends as X-Game-Lights-Token. Empty = game lights off.
+    @Value("${lights.game.token:}")
+    private String gameLightsToken;
 
     // Transition switch for deploying the bridge: while true, the routes the GTW bridge used to call
     // without credentials stay open. Set LEXICON_LEGACY_OPEN_ROUTES=false (or remove it) once the
@@ -146,6 +151,9 @@ public class LexiconSecurityConfig {
                 // Lexi on the Pi saves its recordings here; players read them through /api/recordings
                 auth.requestMatchers("/api/recorder/**").hasRole(ROLE_LEXI);
 
+                // The gaming PC sends what the lights should follow over this one connection
+                auth.requestMatchers(GameLightsSocket.PATH).hasRole(ROLE_GAME_LIGHTS);
+
                 // Everything else under /api needs a signed-in player
                 auth.requestMatchers("/api/**").hasRole(ROLE_USER);
                 auth.anyRequest().permitAll();
@@ -161,6 +169,8 @@ public class LexiconSecurityConfig {
             .addFilterAfter(new ServiceTokenAuthFilter(serviceToken), SessionManagementFilter.class)
             .addFilterAfter(new ServiceTokenAuthFilter(ServiceTokenAuthFilter.LEXI_HEADER, lexiToken, LexiconPrincipal::lexi),
                     SessionManagementFilter.class)
+            .addFilterAfter(new ServiceTokenAuthFilter(ServiceTokenAuthFilter.GAME_LIGHTS_HEADER, gameLightsToken,
+                    LexiconPrincipal::gameLights), SessionManagementFilter.class)
             .addFilterAfter(new RememberMeSessionFilter(rememberMe, players), ServiceTokenAuthFilter.class)
             .addFilterAfter(new SessionAuthFilter(), RememberMeSessionFilter.class)
             .formLogin(form -> form.disable());

@@ -80,7 +80,7 @@ public class LightingController {
         return emitter == null ? ResponseEntity.status(403).build() : ResponseEntity.ok(emitter);
     }
 
-    private static ResponseEntity<Map<String, Object>> respondToPlayer(IntFunction<Map<String, Object>> action) {
+    static ResponseEntity<Map<String, Object>> respondToPlayer(IntFunction<Map<String, Object>> action) {
         LexiconPrincipal caller = LexiconPrincipal.current();
         if (caller == null || caller.getUserId() == null) {
             return ResponseEntity.status(401).body(Map.of("success", false, "message", "Sign in first."));

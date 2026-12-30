@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
@@ -34,6 +35,8 @@ public class LightingManager implements LightingManagerService {
     private static final Logger log = LoggerFactory.getLogger(LightingManager.class);
     private static final int PAIRING_SECONDS = 240;
     private static final int MAX_NAME_LENGTH = 100;
+    /** A group is addressed by its name in the URL, and Spring's firewall refuses these there. */
+    private static final Pattern NOT_ALLOWED_IN_A_URL = Pattern.compile("[/\\\\%;]");
 
     private final ILightingDatabase database;
     private final PermissionManagerService permissionManager;
@@ -44,6 +47,16 @@ public class LightingManager implements LightingManagerService {
     private final Map<Integer, LightDevice> devices = new LinkedHashMap<>();
     private final Map<Integer, LightState> states = new HashMap<>();
     private final Map<Integer, Boolean> reachable = new HashMap<>();
+    private ShowControl showControl;
+
+    /** How the lights that move by themselves hear about the rest. Called with this manager locked. */
+    interface ShowControl {
+        /** Someone set these lights by hand, so a show must let go of them. */
+        void lightsTaken(List<LightDevice> lights);
+
+        /** What the Lights page needs to know about scenes and the running show. */
+        Map<String, Object> describe();
+    }
 
     public LightingManager(ILightingDatabase database, PermissionManagerService permissionManager,
                            LightMqttClient mqttClient, LightUpdateBroadcaster broadcaster, List<LightDriver> drivers) {
@@ -52,6 +65,10 @@ public class LightingManager implements LightingManagerService {
         this.mqttClient = mqttClient;
         this.broadcaster = broadcaster;
         this.driversByType = drivers.stream().collect(Collectors.toMap(LightDriver::type, Function.identity()));
+    }
+
+    void attach(ShowControl control) {
+        showControl = control;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -70,9 +87,13 @@ public class LightingManager implements LightingManagerService {
             for (LightReport report : driver.read(topic, payload)) {
                 changed |= apply(driver, report);
             }
+            LightDevice commanded = findByAddress(driver.type(), driver.commandedElsewhere(topic));
+            if (commanded != null) {
+                showControl.lightsTaken(List.of(commanded));
+            }
         }
         if (changed) {
-            broadcaster.broadcast(describeLights());
+            broadcastLights();
         }
     }
 
@@ -82,7 +103,7 @@ public class LightingManager implements LightingManagerService {
             devices.values().forEach(device ->
                     publishAll(driversByType.get(device.type()).requestState(device.address())));
         }
-        broadcaster.broadcast(describeLights());
+        broadcastLights();
     }
 
     private boolean apply(LightDriver driver, LightReport report) {
@@ -131,19 +152,53 @@ public class LightingManager implements LightingManagerService {
     public synchronized Map<String, Object> setLight(int playerId, int deviceId, LightCommand command) {
         return asAdmin(playerId, () -> {
             LightDevice device = devices.get(deviceId);
-            return device == null ? result(404, "Light not found.") : send(List.of(device), command);
+            return device == null ? result(404, "Light not found.") : takeAndSend(List.of(device), command);
         });
     }
 
     @Override
     public synchronized Map<String, Object> setGroup(int playerId, String groupName, LightCommand command) {
         return asAdmin(playerId, () -> {
-            List<LightDevice> members = devices.values().stream()
-                    .filter(device -> ALL_LIGHTS.equalsIgnoreCase(groupName)
-                            || groupName.equalsIgnoreCase(device.groupName()))
-                    .toList();
-            return members.isEmpty() ? result(404, "No lights in that group.") : send(members, command);
+            List<LightDevice> members = membersOf(groupName);
+            return members.isEmpty() ? result(404, "No lights in that group.") : takeAndSend(members, command);
         });
+    }
+
+    synchronized List<LightDevice> membersOf(String groupName) {
+        return devices.values().stream()
+                .filter(device -> ALL_LIGHTS.equalsIgnoreCase(groupName)
+                        || groupName.equalsIgnoreCase(device.groupName()))
+                .toList();
+    }
+
+    synchronized boolean isReachable(LightDevice device) {
+        return mqttClient.isConnected() && Boolean.TRUE.equals(reachable.get(device.id()));
+    }
+
+    /** What these lights show now, to go back to later. */
+    synchronized Map<Integer, LightState> statesOf(List<LightDevice> lights) {
+        Map<Integer, LightState> current = new HashMap<>();
+        lights.forEach(light -> current.put(light.id(), states.getOrDefault(light.id(), LightState.UNKNOWN)));
+        return current;
+    }
+
+    /** Puts lights back to how they were; ones that are gone or never told their state are left alone. */
+    synchronized Map<String, Object> restore(Map<Integer, LightState> earlierStates) {
+        List<LightDevice> lights = devices.values().stream().filter(device -> isReachable(device)
+                && earlierStates.getOrDefault(device.id(), LightState.UNKNOWN).on() != null).toList();
+        lights.forEach(light -> send(List.of(light), LightCommand.toReach(earlierStates.get(light.id()))));
+        return lights.isEmpty() ? result(409, "None of those lights can be reached.") : result(200, "OK");
+    }
+
+    /** One small step of a show. */
+    synchronized void sendFrame(LightDevice light, LightCommand command) {
+        OutgoingMessage message = driversByType.get(light.type()).frame(light.address(), command);
+        mqttClient.publishFrame(message.topic(), message.payload());
+    }
+
+    private Map<String, Object> takeAndSend(List<LightDevice> targets, LightCommand command) {
+        showControl.lightsTaken(targets);
+        return send(targets, command);
     }
 
     private Map<String, Object> send(List<LightDevice> targets, LightCommand command) {
@@ -197,11 +252,14 @@ public class LightingManager implements LightingManagerService {
             if (newGroup != null && (newGroup.length() > MAX_NAME_LENGTH || ALL_LIGHTS.equalsIgnoreCase(newGroup))) {
                 return result(400, "Choose another group name.");
             }
+            if (newGroup != null && NOT_ALLOWED_IN_A_URL.matcher(newGroup).find()) {
+                return result(400, "A group name can't contain / \\ % or ;");
+            }
             LightDevice updated = new LightDevice(device.id(), device.type(), device.address(), newName, newGroup,
                     device.supportsColor(), device.supportsColorTemperature());
             database.updateDevice(updated);
             devices.put(deviceId, updated);
-            broadcaster.broadcast(describeLights());
+            broadcastLights();
             return result(200, "Light updated.");
         });
     }
@@ -222,7 +280,7 @@ public class LightingManager implements LightingManagerService {
             devices.remove(deviceId);
             states.remove(deviceId);
             reachable.remove(deviceId);
-            broadcaster.broadcast(describeLights());
+            broadcastLights();
             return result(200, "Light removed.");
         });
     }
@@ -245,7 +303,11 @@ public class LightingManager implements LightingManagerService {
         return mayManageLights(playerId) ? broadcaster.open(describeLights()) : null;
     }
 
-    private Map<String, Object> describeLights() {
+    void broadcastLights() {
+        broadcaster.broadcast(this::describeLights);
+    }
+
+    private synchronized Map<String, Object> describeLights() {
         boolean connected = mqttClient.isConnected();
         List<Map<String, Object>> lights = devices.values().stream().map(device -> {
             Map<String, Object> light = new LinkedHashMap<>();
@@ -261,7 +323,9 @@ public class LightingManager implements LightingManagerService {
         }).toList();
         List<String> groups = devices.values().stream().map(LightDevice::groupName)
                 .filter(Objects::nonNull).distinct().sorted(String.CASE_INSENSITIVE_ORDER).toList();
-        return Map.of("hubConnected", connected, "lights", lights, "groups", groups);
+        Map<String, Object> description = new HashMap<>(showControl.describe());
+        description.putAll(Map.of("hubConnected", connected, "lights", lights, "groups", groups));
+        return description;
     }
 
     private LightDevice findByAddress(String type, String address) {
@@ -274,11 +338,11 @@ public class LightingManager implements LightingManagerService {
         messages.forEach(message -> mqttClient.publish(message.topic(), message.payload()));
     }
 
-    private boolean mayManageLights(int playerId) {
+    boolean mayManageLights(int playerId) {
         return permissionManager.hasPermission(playerId, Permission.MANAGE_LIGHTS);
     }
 
-    private Map<String, Object> asAdmin(int playerId, Supplier<Map<String, Object>> action) {
+    Map<String, Object> asAdmin(int playerId, Supplier<Map<String, Object>> action) {
         return mayManageLights(playerId) ? action.get() : result(403, "Only an admin can control the lights.");
     }
 
@@ -296,7 +360,7 @@ public class LightingManager implements LightingManagerService {
         return devices.values().stream().anyMatch(device -> device.name().equalsIgnoreCase(name));
     }
 
-    private static Map<String, Object> result(int status, String message) {
+    static Map<String, Object> result(int status, String message) {
         Map<String, Object> response = new HashMap<>();
         response.put("status", status);
         response.put("success", status < 400);

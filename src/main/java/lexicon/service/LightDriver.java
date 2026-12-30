@@ -24,6 +24,16 @@ public interface LightDriver {
 
     OutgoingMessage command(String address, LightCommand command);
 
+    /** Like {@link #command}, for one of the many small steps of a moving show, where a late one is worthless. */
+    default OutgoingMessage frame(String address, LightCommand command) {
+        return command(address, command);
+    }
+
+    /** The address of the light that this message shows someone else (Lexi's voice control) is commanding, or null. */
+    default String commandedElsewhere(String topic) {
+        return null;
+    }
+
     /** Messages that make a newly seen light report its state; empty when it reports by itself. */
     default List<OutgoingMessage> requestState(String address) {
         return List.of();

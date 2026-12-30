@@ -21,6 +21,8 @@ public final class LexiconPrincipal extends AbstractAuthenticationToken {
     public static final String ROLE_SERVICE = "ROLE_SERVICE";
     /** Lexi on the Pi, which may only save recordings. */
     public static final String ROLE_LEXI = "ROLE_LEXI";
+    /** The gaming PC's helper program, which may only send what the lights should follow. */
+    public static final String ROLE_GAME_LIGHTS = "ROLE_GAME_LIGHTS";
 
     private final Integer userId;
     private final String username;
@@ -46,7 +48,11 @@ public final class LexiconPrincipal extends AbstractAuthenticationToken {
         return new LexiconPrincipal(null, "lexi", ROLE_LEXI);
     }
 
-    /** The player id, or null for the service and Lexi principals. */
+    public static LexiconPrincipal gameLights() {
+        return new LexiconPrincipal(null, "game-lights", ROLE_GAME_LIGHTS);
+    }
+
+    /** The player id, or null for the service, Lexi and game lights principals. */
     public Integer getUserId() {
         return userId;
     }

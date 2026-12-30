@@ -17,8 +17,8 @@ import java.util.function.Supplier;
  * sending {@code X-Service-Token: <secret>}. The secret comes from LEXICON_SERVICE_TOKEN;
  * when that is empty the filter is inert, so nothing changes until it is configured.
  *
- * Lexi on the Pi uses the same mechanism with its own header, token and principal, which opens only the
- * recorder routes.
+ * Lexi on the Pi and the gaming PC use the same mechanism, each with its own header, token and principal, which
+ * open only the recorder routes and the game lights route.
  *
  * A wrong token is simply ignored (the request stays anonymous) rather than rejected, so a
  * stale header can never lock out a request that is also carrying a valid player session.
@@ -27,6 +27,7 @@ public class ServiceTokenAuthFilter extends OncePerRequestFilter {
 
     public static final String HEADER = "X-Service-Token";
     public static final String LEXI_HEADER = "X-Lexi-Token";
+    public static final String GAME_LIGHTS_HEADER = "X-Game-Lights-Token";
 
     private final String header;
     private final Supplier<LexiconPrincipal> principal;

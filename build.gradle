@@ -27,6 +27,8 @@ dependencies {
     // Spring Boot Web Starter brings in all the necessary libraries for a web app.
     implementation 'org.springframework.boot:spring-boot-starter-web'
     implementation 'org.springframework.boot:spring-boot-starter-security'
+    // The gaming PC's open connection for lights that follow a game
+    implementation 'org.springframework.boot:spring-boot-starter-websocket'
     implementation 'org.springframework.security:spring-security-crypto'
 
     // Web Push notifications (VAPID + encryption via BouncyCastle)

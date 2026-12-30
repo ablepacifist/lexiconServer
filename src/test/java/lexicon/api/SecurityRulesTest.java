@@ -29,6 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @TestPropertySource(properties = {
         "lexicon.service-token=svc-secret-for-tests",
         "lexi.tool.token=lexi-secret-for-tests",
+        "lights.game.token=game-secret-for-tests",
         "app.update.public-metadata=true",
         "app.update.public-download=true",
         "cors.allowed.origins=http://localhost:3000"
@@ -200,6 +201,24 @@ class SecurityRulesTest {
         asPlayer(HttpMethod.PUT, "/api/admin/players/5/role").andExpect(status().isOk());
         anonymous(HttpMethod.PUT, "/api/admin/players/5/role").andExpect(status().isUnauthorized());
         asBridge(HttpMethod.PUT, "/api/admin/players/5/role").andExpect(status().isForbidden());
+    }
+
+    // ------------------------------------------------------------------- game lights
+
+    @Test
+    void onlyTheGamingPcMaySendGameLightsAndItMayDoNothingElse() throws Exception {
+        String path = "/api/lights/game";
+        anonymous(HttpMethod.GET, path).andExpect(status().isUnauthorized());
+        asPlayer(HttpMethod.GET, path).andExpect(status().isForbidden());
+        asLexi(HttpMethod.GET, path).andExpect(status().isForbidden());
+        for (String other : new String[] {"/api/lights", "/api/media/recent", "/api/recorder/active"}) {
+            mvc.perform(request(HttpMethod.GET, other).header("X-Game-Lights-Token", "game-secret-for-tests"))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(request(HttpMethod.GET, path).header("X-Game-Lights-Token", "game-secret-for-tests"))
+                .andExpect(status().isOk());
+        mvc.perform(request(HttpMethod.GET, path).header("X-Game-Lights-Token", "lexi-secret-for-tests"))
+                .andExpect(status().isUnauthorized());
     }
 
     // ------------------------------------------------------------------- Lexi

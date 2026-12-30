@@ -73,12 +73,21 @@ public class LightMqttClient {
     }
 
     public void publish(String topic, Object payload) {
+        publish(topic, payload, 1);
+    }
+
+    /** For a stream of small steps: one that gets lost isn't sent again, since the next one replaces it. */
+    public void publishFrame(String topic, Object payload) {
+        publish(topic, payload, 0);
+    }
+
+    private void publish(String topic, Object payload, int qualityOfService) {
         MqttAsyncClient current = client;
         if (current == null || !current.isConnected()) {
             throw new IllegalStateException("The light hub is not connected.");
         }
         try {
-            current.publish(topic, objectMapper.writeValueAsBytes(payload), 1, false);
+            current.publish(topic, objectMapper.writeValueAsBytes(payload), qualityOfService, false);
         } catch (MqttException | JsonProcessingException e) {
             throw new IllegalStateException("The light hub did not take the command.", e);
         }
@@ -101,7 +110,7 @@ public class LightMqttClient {
             options.setKeepAliveInterval(30);
             fresh.connect(options).waitForCompletion(10_000);
             client = fresh;
-            fresh.subscribe(topics.stream().map(topic -> new MqttSubscription(topic, 1))
+            fresh.subscribe(topics.stream().map(LightMqttClient::messagesFromOthers)
                     .toArray(MqttSubscription[]::new)).waitForCompletion(10_000);
             failureLogged = false;
             log.info("Connected to the light hub");
@@ -113,6 +122,12 @@ public class LightMqttClient {
                 failureLogged = true;
             }
         }
+    }
+
+    private static MqttSubscription messagesFromOthers(String topic) {
+        MqttSubscription subscription = new MqttSubscription(topic, 1);
+        subscription.setNoLocal(true);
+        return subscription;
     }
 
     @PreDestroy
