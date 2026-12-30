@@ -5,6 +5,7 @@ import lexicon.object.LightShowSettings;
 import lexicon.object.SoundTimeline;
 import lexicon.service.GameLightFeed;
 import lexicon.service.MediaLightReader;
+import lexicon.service.SyncSource;
 
 import java.util.List;
 
@@ -18,6 +19,7 @@ abstract class LightShow {
     /** How bright the lights stay while there is nothing to follow, or between beats. */
     private static final double RESTING_BRIGHTNESS = 0.3;
     private static final double LOWEST_BRIGHTNESS = 0.08;
+    private static final double LOWEST_COLOR_BRIGHTNESS = 0.04;
 
     volatile LightShowSettings settings;
 
@@ -75,27 +77,27 @@ abstract class LightShow {
     }
 
     /**
-     * Follows a song or video: brightness follows the sound, and the color moves on with every beat. While a video
-     * plays, the colors come from its picture instead.
+     * Follows a song or video: brightness pulses with the sound, while the color drifts on a little with every
+     * beat. While a video plays, the colors come from its picture instead.
      */
     static final class Playback extends LightShow {
+        /** Slow enough that the pulses stand out and not the change of color. */
+        private static final int BEATS_PER_COLOR = 8;
+
         private final List<LightColor> colors;
-        private final int playerId;
-        private final PlaybackTracker tracker;
+        private final SyncSource source;
         private final MediaLightReader reader;
 
-        Playback(LightShowSettings settings, List<LightColor> colors, int playerId, PlaybackTracker tracker,
-                 MediaLightReader reader) {
+        Playback(LightShowSettings settings, List<LightColor> colors, SyncSource source, MediaLightReader reader) {
             super(settings);
             this.colors = colors;
-            this.playerId = playerId;
-            this.tracker = tracker;
+            this.source = source;
             this.reader = reader;
         }
 
         @Override
         LightColor colorFor(int index, boolean supportsColor, long nowMillis) {
-            PlaybackTracker.Playback playback = tracker.current(playerId, nowMillis);
+            var playback = source.playbackOf(settings.deviceId(), nowMillis);
             LightColor resting = supportsColor
                     ? colors.get(index % colors.size()).dimmedTo(RESTING_BRIGHTNESS) : withoutColor(RESTING_BRIGHTNESS);
             if (playback == null) {
@@ -103,24 +105,26 @@ abstract class LightShow {
             }
             long position = Math.max(0, playback.positionMillis(nowMillis) + REACTION_MILLIS + settings.timingMillis());
             MediaLightReader.Sound sound = reader.soundAt(playback.mediaId(), position);
-            if (sound == null) {
+            if (sound == null || sound.timeline().isOverAt(sound.millisIntoTimeline())) {
                 return resting;
             }
             // Every other light follows the higher notes, so the lights don't all do the same
             SoundTimeline timeline = sound.timeline();
             float level = SoundTimeline.peak(index % 2 == 0 ? timeline.bass() : timeline.upper(),
                     sound.millisIntoTimeline(), sound.millisIntoTimeline() + QUICK_FRAME_MILLIS);
-            double brightness = LOWEST_BRIGHTNESS + (1 - LOWEST_BRIGHTNESS) * level * level;
             if (!supportsColor) {
-                return withoutColor(brightness);
+                return withoutColor(LOWEST_BRIGHTNESS + (1 - LOWEST_BRIGHTNESS) * level * level);
             }
             LightColor[] picture = reader.pictureAt(playback.mediaId(), position);
             if (picture != null) {
-                LightColor seen = picture[index % 2];
-                return seen.dimmedTo(0.6 + 0.4 * level);
+                return picture[index % 2].dimmedTo(0.3 + 0.7 * level);
             }
-            return colors.get((timeline.beatsUntil(sound.millisIntoTimeline()) + index) % colors.size())
-                    .dimmedTo(brightness);
+            int beats = timeline.beatsUntil(sound.millisIntoTimeline());
+            int passed = beats / BEATS_PER_COLOR + index;
+            // Half the light still looks almost full. The white bulbs make up for that themselves; color ones don't
+            return colors.get(passed % colors.size())
+                    .towards(colors.get((passed + 1) % colors.size()), beats % BEATS_PER_COLOR / (double) BEATS_PER_COLOR)
+                    .dimmedTo(LOWEST_COLOR_BRIGHTNESS + (1 - LOWEST_COLOR_BRIGHTNESS) * level * level * level);
         }
     }
 
@@ -135,7 +139,7 @@ abstract class LightShow {
 
         @Override
         LightColor colorFor(int index, boolean supportsColor, long nowMillis) {
-            GameLightFeed.Moment moment = feed.latest(nowMillis);
+            GameLightFeed.Moment moment = feed.latest(settings.deviceId(), nowMillis);
             if (moment == null) {
                 return withoutColor(RESTING_BRIGHTNESS);
             }

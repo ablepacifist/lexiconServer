@@ -15,9 +15,10 @@ import org.springframework.web.socket.handler.BinaryWebSocketHandler;
 import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
 
 import java.io.IOException;
+import java.util.regex.Pattern;
 
 /**
- * The gaming PC's open connection. One request per moment would use up the household's rate limit in seconds.
+ * A gaming PC's open connection. One request per moment would use up the household's rate limit in seconds.
  * {@link LexiconSecurityConfig} lets only the game lights token in.
  */
 @Configuration
@@ -27,6 +28,8 @@ public class GameLightsSocket extends BinaryWebSocketHandler implements WebSocke
     static final String PATH = "/api/lights/game";
 
     private static final Logger log = LoggerFactory.getLogger(GameLightsSocket.class);
+    private static final String NAME_HEADER = "X-Game-Lights-Name";
+    private static final Pattern PC_NAME = Pattern.compile("[A-Za-z0-9 _-]{1,40}");
     private static final int SEND_TIMEOUT_MILLIS = 5_000;
     private static final int SEND_BUFFER_BYTES = 4_096;
 
@@ -43,10 +46,12 @@ public class GameLightsSocket extends BinaryWebSocketHandler implements WebSocke
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
-        log.info("The gaming PC connected to the lights");
+        String name = session.getHandshakeHeaders().getFirst(NAME_HEADER);
+        String pcName = name != null && PC_NAME.matcher(name).matches() ? name : GameLightFeed.USUAL_PC;
+        log.info("The gaming PC {} connected to the lights", pcName);
         WebSocketSession sender = new ConcurrentWebSocketSessionDecorator(
                 session, SEND_TIMEOUT_MILLIS, SEND_BUFFER_BYTES);
-        feed.connect(session.getId(), text -> {
+        feed.connect(session.getId(), pcName, text -> {
             try {
                 sender.sendMessage(new TextMessage(text));
             } catch (IOException | IllegalStateException e) {
@@ -60,7 +65,7 @@ public class GameLightsSocket extends BinaryWebSocketHandler implements WebSocke
         byte[] bytes = new byte[message.getPayloadLength()];
         message.getPayload().get(bytes);
         try {
-            feed.receive(bytes, System.currentTimeMillis());
+            feed.receive(session.getId(), bytes, System.currentTimeMillis());
         } catch (IllegalArgumentException e) {
             session.close(CloseStatus.BAD_DATA.withReason(e.getMessage()));
         }
@@ -68,7 +73,7 @@ public class GameLightsSocket extends BinaryWebSocketHandler implements WebSocke
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
-        log.info("The gaming PC disconnected from the lights");
+        log.info("A gaming PC disconnected from the lights");
         feed.disconnect(session.getId());
     }
 }

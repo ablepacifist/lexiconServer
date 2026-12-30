@@ -11,11 +11,13 @@ import lexicon.object.LightShowSettings;
 import lexicon.object.MediaFile;
 import lexicon.object.Permission;
 import lexicon.object.SoundTimeline;
+import lexicon.object.SyncDevice;
 import lexicon.service.GameLightFeed;
 import lexicon.service.LightMqttClient;
 import lexicon.service.LightUpdateBroadcaster;
 import lexicon.service.MediaLightReader;
 import lexicon.service.PictureColors;
+import lexicon.service.PlaybackTracker;
 import lexicon.service.TapoLightDriver;
 import lexicon.service.ZigbeeLightDriver;
 import org.junit.jupiter.api.AfterEach;
@@ -74,7 +76,9 @@ class LightShowManagerTest {
         when(mediaDatabase.getMediaFile(7)).thenReturn(song);
         ScheduledExecutorService clock = mock(ScheduledExecutorService.class);
         doReturn(mock(ScheduledFuture.class)).when(clock).scheduleAtFixedRate(any(), anyLong(), anyLong(), any());
-        manager = new LightShowManager(lighting, database, mediaDatabase, mediaReader, gameFeed, clock);
+        PlaybackTracker playbackTracker = new PlaybackTracker(mediaDatabase);
+        manager = new LightShowManager(lighting, database, mediaReader, playbackTracker, gameFeed,
+                List.of(playbackTracker, gameFeed), clock);
         lighting.start();
         receive("home/lights/lamp/state",
                 "{\"reachable\":true,\"on\":true,\"brightness\":30,\"hs\":[200,80],\"color_temp\":0}");
@@ -96,11 +100,26 @@ class LightShowManagerTest {
     }
 
     private static LightShowSettings settings(LightShowMode mode, Integer sceneId) {
-        return new LightShowSettings(mode, sceneId, "all", null, null, null);
+        String deviceId = switch (mode) {
+            case SCENE -> null;
+            case PLAYBACK -> "lexi";
+            case GAME -> "game-alison";
+        };
+        return new LightShowSettings(mode, sceneId, deviceId, "all", null, null, null);
+    }
+
+    private static LightShowSettings following(String deviceId) {
+        return new LightShowSettings(LightShowMode.PLAYBACK, null, deviceId, "all", null, null, null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private SyncDevice device(String id) {
+        return ((List<SyncDevice>) lighting.listLights(ADMIN_ID).get("syncDevices")).stream()
+                .filter(device -> device.id().equals(id)).findFirst().orElseThrow();
     }
 
     private void start(LightShowSettings settings) {
-        assertEquals(200, manager.startShow(ADMIN_ID, settings).get("status"));
+        assertEquals(200, manager.startShow(ADMIN_ID, settings, null).get("status"));
         clearInvocations(mqttClient);
     }
 
@@ -127,8 +146,8 @@ class LightShowManagerTest {
                 manager.saveScene(PLAYER_ID, "x", RED_AND_GREEN, 5.0),
                 manager.updateScene(PLAYER_ID, sceneId, "x", RED_AND_GREEN, 5.0),
                 manager.deleteScene(PLAYER_ID, sceneId), manager.applyScene(PLAYER_ID, sceneId),
-                manager.startShow(PLAYER_ID, settings(LightShowMode.SCENE, sceneId)), manager.stopShow(PLAYER_ID),
-                manager.reportPlayback(PLAYER_ID, "phone", 7, 0, true))) {
+                manager.startShow(PLAYER_ID, settings(LightShowMode.SCENE, sceneId), null), manager.stopShow(PLAYER_ID),
+                manager.reportPlayback(PLAYER_ID, "phone", "Phone", 7, 0, true))) {
             assertEquals(403, response.get("status"));
         }
         assertNull(show());
@@ -168,19 +187,27 @@ class LightShowManagerTest {
         manager.tick(1_000_000);
         manager.tick(1_005_000);
         assertEquals(60, lastFrameFor(LAMP).get("hue"));
-        manager.startShow(ADMIN_ID, new LightShowSettings(LightShowMode.SCENE, sceneId, "all", 50, 5.0, 0));
+        manager.startShow(
+                ADMIN_ID, new LightShowSettings(LightShowMode.SCENE, sceneId, null, "all", 50, 5.0, 0), null);
         manager.tick(1_006_000);
         assertEquals(84, lastFrameFor(LAMP).get("hue"));
         assertEquals(50, lastFrameFor(LAMP).get("brightness"));
 
-        manager.startShow(ADMIN_ID, new LightShowSettings(LightShowMode.SCENE, sceneId, "all", 50, 5.0, 300));
-        manager.startShow(ADMIN_ID, settings(LightShowMode.PLAYBACK, null));
+        manager.startShow(ADMIN_ID, settings(LightShowMode.PLAYBACK, null), null);
         assertEquals(50, show().get("brightness"));
-        assertEquals(300, show().get("timingMillis"));
         manager.stopShow(ADMIN_ID);
-        manager.startShow(ADMIN_ID, settings(LightShowMode.SCENE, sceneId));
+        manager.startShow(ADMIN_ID, settings(LightShowMode.SCENE, sceneId), null);
         assertEquals(100, show().get("brightness"));
         assertEquals(10.0, show().get("secondsPerColor"));
+    }
+
+    @Test
+    void everyDeviceKeepsItsOwnTiming() {
+        manager.startShow(ADMIN_ID, new LightShowSettings(
+                LightShowMode.PLAYBACK, null, "lexi", "all", null, null, 300), null);
+        manager.startShow(ADMIN_ID, following("phone"), "Phone");
+        assertEquals(0, show().get("timingMillis"));
+        manager.startShow(ADMIN_ID, settings(LightShowMode.PLAYBACK, null), null);
         assertEquals(300, show().get("timingMillis"));
     }
 
@@ -207,38 +234,61 @@ class LightShowManagerTest {
         assertNull(show());
         verify(mqttClient, times(2)).publish(anyString(), any());
 
-        manager.startShow(ADMIN_ID, settings(LightShowMode.GAME, null));
+        manager.startShow(ADMIN_ID, settings(LightShowMode.SCENE, sceneId), null);
         assertNotNull(show());
         receive(LAMP, "{\"cid\":\"1\",\"power\":false}");
         assertNull(show());
     }
 
     @Test
-    void musicMovesTheColorOnEveryBeatAndTheBrightnessWithTheSound() {
+    void musicPulsesTheBrightnessWhileTheColorDrifts() {
         float[] loudThenQuiet = new float[100];
         Arrays.fill(loudThenQuiet, 0, 50, 1f);
-        int[] oneBeatAtTwoSeconds = new int[100];
-        Arrays.fill(oneBeatAtTwoSeconds, 50, 100, 1);
-        SoundTimeline timeline = new SoundTimeline(loudThenQuiet, loudThenQuiet, oneBeatAtTwoSeconds);
+        int[] fourBeatsAtTwoSeconds = new int[100];
+        Arrays.fill(fourBeatsAtTwoSeconds, 50, 100, 4);
+        SoundTimeline timeline = new SoundTimeline(loudThenQuiet, loudThenQuiet, fourBeatsAtTwoSeconds);
         when(mediaReader.soundAt(eq(7), anyLong()))
                 .thenAnswer(call -> new MediaLightReader.Sound(timeline, call.<Long>getArgument(1)));
         start(settings(LightShowMode.PLAYBACK, sceneId));
         long now = System.currentTimeMillis();
         manager.tick(now);
         assertEquals(30, lastFrameFor(LAMP).get("brightness")); // resting: nothing plays yet
-        assertNull(show().get("following"));
+        assertNull(device("lexi").playing());
 
-        manager.reportPlayback(ADMIN_ID, "phone", 7, 0.5, true);
-        assertEquals("A song", show().get("following"));
+        manager.reportPlayback(ADMIN_ID, "lexi", "Lexi Pi", 7, 0.5, true);
+        assertEquals("A song", device("lexi").playing());
         manager.tick(now + 250);
         assertEquals(100, lastFrameFor(LAMP).get("brightness"));
         assertEquals(0, lastFrameFor(LAMP).get("hue"));
         manager.tick(now + 2_500);
-        assertEquals(120, lastFrameFor(LAMP).get("hue"));
-        assertEquals(8, lastFrameFor(LAMP).get("brightness"));
+        assertEquals(60, lastFrameFor(LAMP).get("hue")); // half of a color step, so no jump
+        assertEquals(4, lastFrameFor(LAMP).get("brightness"));
+        assertEquals(20, lastFrameFor(WHITE_BULB).get("brightness")); // of 254
+        manager.tick(now + 4_500);
+        assertEquals(30, lastFrameFor(LAMP).get("brightness")); // the song is over
 
-        manager.reportPlayback(ADMIN_ID, "phone", 7, 3, false);
-        assertNull(show().get("following"));
+        manager.reportPlayback(ADMIN_ID, "lexi", "Lexi Pi", 7, 3, false);
+        assertNull(device("lexi").playing());
+    }
+
+    @Test
+    void theLightsOnlyFollowTheChosenDevice() {
+        when(mediaReader.soundAt(anyInt(), anyLong())).thenReturn(new MediaLightReader.Sound(
+                new SoundTimeline(new float[] {1}, new float[] {1}, new int[] {0}), 0));
+        assertEquals(409, manager.startShow(ADMIN_ID, following("phone"), null).get("status"));
+        assertEquals(409, manager.startShow(ADMIN_ID, settings(LightShowMode.GAME, null), null).get("status"));
+        assertThrows(IllegalArgumentException.class, () -> following(null));
+        assertThrows(IllegalArgumentException.class, () -> manager.startShow(ADMIN_ID, following("phone"), " "));
+
+        assertEquals(200, manager.startShow(ADMIN_ID, following("phone"), "Phone").get("status"));
+        assertEquals("phone", show().get("deviceId"));
+        long now = System.currentTimeMillis();
+        manager.reportPlayback(ADMIN_ID, "lexi", "Lexi Pi", 7, 0, true);
+        manager.tick(now);
+        assertEquals(30, lastFrameFor(LAMP).get("brightness"));
+        manager.reportPlayback(ADMIN_ID, "phone", "Phone", 7, 0, true);
+        manager.tick(now + 250);
+        assertEquals(100, lastFrameFor(LAMP).get("brightness"));
     }
 
     @Test
@@ -248,7 +298,7 @@ class LightShowManagerTest {
         when(mediaReader.pictureAt(eq(7), anyLong())).thenReturn(
                 new LightColor[] {new LightColor(210, 90, 80), new LightColor(30, 90, 80)});
         start(settings(LightShowMode.PLAYBACK, null));
-        manager.reportPlayback(ADMIN_ID, "tab", 7, 0, true);
+        manager.reportPlayback(ADMIN_ID, "lexi", "Lexi Pi", 7, 0, true);
         manager.tick(System.currentTimeMillis());
         assertEquals(Map.of("frame", true, "hue", 210, "saturation", 90, "brightness", 80), lastFrameFor(LAMP));
     }
@@ -256,22 +306,27 @@ class LightShowManagerTest {
     @Test
     void aGameIsOnlyWatchedWhileTheLightsFollowIt() {
         List<String> told = new ArrayList<>();
-        gameFeed.connect("pc", told::add);
-        assertEquals(true, lighting.listLights(ADMIN_ID).get("gameConnected"));
+        assertFalse(device("game-alison").available());
+        gameFeed.connect("pc", "Alison", told::add);
+        assertTrue(device("game-alison").available());
+        List<String> otherPcTold = new ArrayList<>();
+        gameFeed.connect("other", "Laptop", otherPcTold::add);
         start(settings(LightShowMode.GAME, null));
         byte[] redScreen = new byte[1 + PictureColors.BYTES];
         redScreen[0] = (byte) 255;
         for (int pixel = 1; pixel < redScreen.length; pixel += 3) {
             redScreen[pixel] = (byte) 255;
         }
-        gameFeed.receive(redScreen, 1_000_000);
+        gameFeed.receive("pc", redScreen, 1_000_000);
+        gameFeed.receive("other", new byte[1 + PictureColors.BYTES], 1_000_000);
         manager.tick(1_000_000);
         assertEquals(Map.of("frame", true, "hue", 0, "saturation", 100, "brightness", 100), lastFrameFor(LAMP));
         manager.tick(1_010_000); // the PC went quiet
         assertEquals(30, lastFrameFor(LAMP).get("brightness"));
         manager.stopShow(ADMIN_ID);
         assertEquals(List.of("stop", "start", "stop"), told);
-        assertThrows(IllegalArgumentException.class, () -> gameFeed.receive(new byte[5], 0));
+        assertEquals(List.of("stop"), otherPcTold);
+        assertThrows(IllegalArgumentException.class, () -> gameFeed.receive("pc", new byte[5], 0));
     }
 
     @Test
@@ -285,7 +340,7 @@ class LightShowManagerTest {
             ArgumentCaptor<Object> lamp = ArgumentCaptor.forClass(Object.class);
             verify(mqttClient).publish(eq(LAMP), lamp.capture());
             assertEquals(200, ((Map<?, ?>) lamp.getValue()).get("hue"));
-            assertEquals(404, manager.startShow(ADMIN_ID, settings(LightShowMode.SCENE, lookId)).get("status"));
+            assertEquals(404, manager.startShow(ADMIN_ID, settings(LightShowMode.SCENE, lookId), null).get("status"));
             assertEquals(404, manager.applyScene(ADMIN_ID, sceneId).get("status"));
         } finally {
             manager.deleteScene(ADMIN_ID, lookId);

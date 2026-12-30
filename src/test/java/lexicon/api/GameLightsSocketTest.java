@@ -36,6 +36,7 @@ class GameLightsSocketTest {
 
     private WebSocket connect(String token) {
         return HttpClient.newHttpClient().newWebSocketBuilder().header("X-Game-Lights-Token", token)
+                .header("X-Game-Lights-Name", "Laptop")
                 .buildAsync(URI.create("ws://127.0.0.1:" + port + "/api/lights/game"), new WebSocket.Listener() {
                     @Override
                     public CompletionStage<?> onText(WebSocket socket, CharSequence text, boolean last) {
@@ -52,6 +53,10 @@ class GameLightsSocketTest {
                 }).join();
     }
 
+    private boolean isConnected(String name) {
+        return feed.devices(0).stream().anyMatch(device -> device.name().equals(name) && device.available());
+    }
+
     private String next() throws InterruptedException {
         return received.poll(5, TimeUnit.SECONDS);
     }
@@ -59,12 +64,12 @@ class GameLightsSocketTest {
     @Test
     void theGamingPcIsToldWhenToSendAndItsMomentsArrive() throws Exception {
         assertThrows(CompletionException.class, () -> connect("wrong"));
-        assertFalse(feed.isConnected());
+        assertFalse(isConnected("Laptop"));
 
         WebSocket pc = connect("game-secret-for-tests");
         assertEquals("stop", next());
-        assertTrue(feed.isConnected());
-        feed.setWanted(true);
+        assertTrue(isConnected("Laptop"));
+        feed.setWanted("game-laptop");
         assertEquals("start", next());
 
         byte[] moment = new byte[1 + PictureColors.BYTES];
@@ -73,7 +78,7 @@ class GameLightsSocketTest {
         GameLightFeed.Moment latest = null;
         for (int attempt = 0; attempt < 100 && latest == null; attempt++) {
             Thread.sleep(20);
-            latest = feed.latest(System.currentTimeMillis());
+            latest = feed.latest("game-laptop", System.currentTimeMillis());
         }
         assertNotNull(latest);
         assertEquals(1, latest.loudness());

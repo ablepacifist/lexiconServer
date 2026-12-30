@@ -23,13 +23,18 @@ public interface LightShowManagerService {
     /** Puts the lights in a still scene back to how they were saved. */
     Map<String, Object> applyScene(int playerId, int sceneId);
 
-    /** Starts a show, or changes the one that is running. */
-    Map<String, Object> startShow(int playerId, LightShowSettings settings);
+    /**
+     * Starts a show, or changes the one that is running.
+     *
+     * @param deviceName from a device that asks the lights to sync to itself, which may not have played anything
+     *                   yet; otherwise null
+     */
+    Map<String, Object> startShow(int playerId, LightShowSettings settings, String deviceName);
 
     /** Stops the show and puts the lights back to how they were before it. */
     Map<String, Object> stopShow(int playerId);
 
-    /** What one of the player's devices is playing, for lights that follow it. */
-    Map<String, Object> reportPlayback(int playerId, String device, int mediaId, double positionSeconds,
-                                       boolean playing);
+    /** What a device is playing, for lights that sync to it. */
+    Map<String, Object> reportPlayback(int playerId, String deviceId, String deviceName, int mediaId,
+                                       double positionSeconds, boolean playing);
 }

@@ -2,7 +2,6 @@ package lexicon.logic;
 
 import jakarta.annotation.PreDestroy;
 import lexicon.data.ILightingDatabase;
-import lexicon.data.IMediaDatabase;
 import lexicon.object.LightColor;
 import lexicon.object.LightCommand;
 import lexicon.object.LightDevice;
@@ -10,12 +9,15 @@ import lexicon.object.LightScene;
 import lexicon.object.LightShowMode;
 import lexicon.object.LightShowSettings;
 import lexicon.object.LightState;
-import lexicon.object.MediaFile;
+import lexicon.object.SyncDevice;
 import lexicon.service.GameLightFeed;
 import lexicon.service.MediaLightReader;
+import lexicon.service.PlaybackTracker;
+import lexicon.service.SyncSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.util.HashMap;
@@ -39,7 +41,7 @@ public class LightShowManager implements LightShowManagerService, LightingManage
     private static final Logger log = LoggerFactory.getLogger(LightShowManager.class);
     private static final int TICK_MILLIS = 50;
     private static final int MAX_NAME_LENGTH = 100;
-    private static final int MAX_DEVICE_NAME_LENGTH = 64;
+    private static final int MAX_DEVICE_LENGTH = 64;
     private static final int MAX_COLORS = 12;
     private static final double DEFAULT_SECONDS_PER_COLOR = 5;
     /** Every hue once, for music without a chosen scene. */
@@ -48,27 +50,26 @@ public class LightShowManager implements LightShowManagerService, LightingManage
 
     private final LightingManager lighting;
     private final ILightingDatabase database;
-    private final IMediaDatabase mediaDatabase;
     private final MediaLightReader mediaReader;
     private final GameLightFeed gameFeed;
-    private final PlaybackTracker playbackTracker = new PlaybackTracker();
+    private final PlaybackTracker playbackTracker;
+    private final List<SyncSource> syncSources;
     private final ScheduledExecutorService clock;
 
     private final Map<Integer, LightScene> scenes = new LinkedHashMap<>();
     private LightShow show;
-    private int startedBy;
     private ScheduledFuture<?> ticking;
-    private String followedTitle;
-    /** The timing makes up for the owner's speakers, so the next show starts with it too. */
-    private int lastTimingMillis;
+    /** The timing makes up for a device's speakers, so the next show that follows it starts with it too. */
+    private final Map<String, Integer> timingMillisByDevice = new HashMap<>();
+    private volatile List<SyncDevice> lastDescribedDevices = List.of();
     private final Map<Integer, LightState> statesBeforeShow = new HashMap<>();
     private final Map<Integer, LightCommand> lastSent = new HashMap<>();
     private final Map<Integer, Long> lastSentAt = new HashMap<>();
 
     @Autowired
-    public LightShowManager(LightingManager lighting, ILightingDatabase database, IMediaDatabase mediaDatabase,
-                            MediaLightReader mediaReader, GameLightFeed gameFeed) {
-        this(lighting, database, mediaDatabase, mediaReader, gameFeed,
+    public LightShowManager(LightingManager lighting, ILightingDatabase database, MediaLightReader mediaReader,
+                            PlaybackTracker playbackTracker, GameLightFeed gameFeed, List<SyncSource> syncSources) {
+        this(lighting, database, mediaReader, playbackTracker, gameFeed, syncSources,
                 Executors.newSingleThreadScheduledExecutor(task -> {
                     Thread thread = new Thread(task, "light-show");
                     thread.setDaemon(true);
@@ -76,14 +77,16 @@ public class LightShowManager implements LightShowManagerService, LightingManage
                 }));
     }
 
-    LightShowManager(LightingManager lighting, ILightingDatabase database, IMediaDatabase mediaDatabase,
-                     MediaLightReader mediaReader, GameLightFeed gameFeed, ScheduledExecutorService clock) {
+    LightShowManager(LightingManager lighting, ILightingDatabase database, MediaLightReader mediaReader,
+                     PlaybackTracker playbackTracker, GameLightFeed gameFeed, List<SyncSource> syncSources,
+                     ScheduledExecutorService clock) {
         this.clock = clock;
         this.lighting = lighting;
         this.database = database;
-        this.mediaDatabase = mediaDatabase;
         this.mediaReader = mediaReader;
+        this.playbackTracker = playbackTracker;
         this.gameFeed = gameFeed;
+        this.syncSources = syncSources;
         database.getScenes().forEach(scene -> scenes.put(scene.id(), scene));
         gameFeed.onConnectionChange(lighting::broadcastLights);
         lighting.attach(this);
@@ -93,17 +96,17 @@ public class LightShowManager implements LightShowManagerService, LightingManage
     public Map<String, Object> describe() {
         Map<String, Object> description = new HashMap<>();
         description.put("scenes", List.copyOf(scenes.values()));
-        description.put("gameConnected", gameFeed.isConnected());
+        description.put("syncDevices", syncDevices());
         if (show != null) {
             LightShowSettings settings = show.settings;
             Map<String, Object> running = new LinkedHashMap<>();
             running.put("mode", settings.mode());
             running.put("sceneId", settings.sceneId());
+            running.put("deviceId", settings.deviceId());
             running.put("groupName", settings.groupName());
             running.put("brightness", settings.brightness());
             running.put("secondsPerColor", settings.secondsPerColor());
             running.put("timingMillis", settings.timingMillis());
-            running.put("following", settings.mode() == LightShowMode.PLAYBACK ? followedTitle : null);
             description.put("show", running);
         }
         return description;
@@ -166,21 +169,33 @@ public class LightShowManager implements LightShowManagerService, LightingManage
     }
 
     @Override
-    public Map<String, Object> startShow(int playerId, LightShowSettings wanted) {
+    public Map<String, Object> startShow(int playerId, LightShowSettings wanted, String deviceName) {
         return change(playerId, () -> {
             LightScene scene = scenes.get(wanted.sceneId());
             boolean needsScene = wanted.mode() == LightShowMode.SCENE || wanted.sceneId() != null;
             if (needsScene && (scene == null || scene.colors() == null)) {
                 return result(404, "Scene not found.");
             }
+            SyncSource source = null;
+            if (wanted.mode() != LightShowMode.SCENE) {
+                if (wanted.mode() == LightShowMode.PLAYBACK && deviceName != null) {
+                    requireDevice(wanted.deviceId(), deviceName);
+                    playbackTracker.introduce(wanted.deviceId(), deviceName, System.currentTimeMillis());
+                }
+                source = sourceOf(wanted);
+                if (source == null) {
+                    return result(409, "That device isn't connected.");
+                }
+            }
             LightShowSettings settings = wanted.withDefaults(show == null ? 100 : show.settings.brightness(),
-                    scene == null ? DEFAULT_SECONDS_PER_COLOR : scene.secondsPerColor(), lastTimingMillis);
-            lastTimingMillis = settings.timingMillis();
+                    scene == null ? DEFAULT_SECONDS_PER_COLOR : scene.secondsPerColor(),
+                    timingMillisByDevice.getOrDefault(wanted.deviceId(), 0));
             List<LightDevice> lights = lighting.membersOf(settings.groupName());
             if (lights.stream().noneMatch(lighting::isReachable)) {
                 return result(409, "None of those lights can be reached.");
             }
-            if (show != null && isSameShow(show.settings, settings) && startedBy == playerId) {
+            timingMillisByDevice.put(settings.deviceId(), settings.timingMillis());
+            if (show != null && isSameShow(show.settings, settings)) {
                 show.settings = settings;
                 return result(200, "OK");
             }
@@ -195,15 +210,13 @@ public class LightShowManager implements LightShowManagerService, LightingManage
                 lighting.restore(leftBehind);
             }
             statesBeforeShow.putAll(before);
-            startedBy = playerId;
             List<LightColor> colors = scene == null ? ALL_HUES : scene.colors();
             show = switch (settings.mode()) {
                 case SCENE -> new LightShow.Scene(settings, colors);
-                case PLAYBACK -> new LightShow.Playback(settings, colors, playerId, playbackTracker, mediaReader);
+                case PLAYBACK -> new LightShow.Playback(settings, colors, source, mediaReader);
                 case GAME -> new LightShow.Game(settings, gameFeed);
             };
-            followedTitle = titleOfPlayback();
-            gameFeed.setWanted(settings.mode() == LightShowMode.GAME);
+            gameFeed.setWanted(settings.mode() == LightShowMode.GAME ? settings.deviceId() : null);
             ticking = clock.scheduleAtFixedRate(this::tickSafely, 0, TICK_MILLIS, TimeUnit.MILLISECONDS);
             return result(200, "OK");
         });
@@ -211,7 +224,37 @@ public class LightShowManager implements LightShowManagerService, LightingManage
 
     private static boolean isSameShow(LightShowSettings running, LightShowSettings wanted) {
         return running.mode() == wanted.mode() && Objects.equals(running.sceneId(), wanted.sceneId())
+                && Objects.equals(running.deviceId(), wanted.deviceId())
                 && running.groupName().equalsIgnoreCase(wanted.groupName());
+    }
+
+    private List<SyncDevice> syncDevices() {
+        long nowMillis = System.currentTimeMillis();
+        return syncSources.stream().flatMap(source -> source.devices(nowMillis).stream()).toList();
+    }
+
+    /** Where the wanted device can be followed, or null when it isn't there. */
+    private SyncSource sourceOf(LightShowSettings wanted) {
+        return syncSources.stream().filter(source -> source.devices(System.currentTimeMillis()).stream()
+                .anyMatch(device -> device.id().equals(wanted.deviceId()) && device.mode() == wanted.mode()
+                        && device.available())).findFirst().orElse(null);
+    }
+
+    private static void requireDevice(String deviceId, String deviceName) {
+        if (deviceId == null || deviceId.isBlank() || deviceId.length() > MAX_DEVICE_LENGTH
+                || deviceName == null || deviceName.isBlank() || deviceName.length() > MAX_DEVICE_LENGTH) {
+            throw new IllegalArgumentException("A device needs an id and a name.");
+        }
+    }
+
+    /** Tells open pages when a device plays something else, also when it stopped without saying so. */
+    @Scheduled(fixedDelay = 5_000)
+    public void broadcastDeviceChanges() {
+        List<SyncDevice> devices = syncDevices();
+        if (!devices.equals(lastDescribedDevices)) {
+            lastDescribedDevices = devices;
+            lighting.broadcastLights();
+        }
     }
 
     @Override
@@ -223,17 +266,16 @@ public class LightShowManager implements LightShowManagerService, LightingManage
     }
 
     @Override
-    public Map<String, Object> reportPlayback(int playerId, String device, int mediaId, double positionSeconds,
-                                              boolean playing) {
+    public Map<String, Object> reportPlayback(int playerId, String deviceId, String deviceName, int mediaId,
+                                              double positionSeconds, boolean playing) {
         return lighting.asAdmin(playerId, () -> {
-            if (device == null || device.isBlank() || device.length() > MAX_DEVICE_NAME_LENGTH
-                    || !(positionSeconds >= 0 && positionSeconds < 1_000_000)) {
-                return result(400, "Not a valid playback report.");
+            requireDevice(deviceId, deviceName);
+            if (!(positionSeconds >= 0 && positionSeconds < 1_000_000)) {
+                throw new IllegalArgumentException("Not a place in a song or video.");
             }
-            playbackTracker.report(playerId, device, mediaId, positionSeconds, playing, System.currentTimeMillis());
-            synchronized (lighting) {
-                refreshFollowedTitle(titleOfPlayback());
-            }
+            playbackTracker.report(deviceId, deviceName, mediaId, positionSeconds, playing,
+                    System.currentTimeMillis());
+            broadcastDeviceChanges();
             return result(200, "OK");
         });
     }
@@ -259,9 +301,6 @@ public class LightShowManager implements LightShowManagerService, LightingManage
         synchronized (lighting) {
             if (show == null) {
                 return;
-            }
-            if (followedTitle != null && playbackTracker.current(startedBy, nowMillis) == null) {
-                refreshFollowedTitle(null); // the device went away without saying it stopped
             }
             List<LightDevice> lights = lighting.membersOf(show.settings.groupName());
             for (int index = 0; index < lights.size(); index++) {
@@ -290,7 +329,7 @@ public class LightShowManager implements LightShowManagerService, LightingManage
             statesBeforeShow.clear();
             lastSent.clear();
             lastSentAt.clear();
-            gameFeed.setWanted(false);
+            gameFeed.setWanted(null);
         }
     }
 
@@ -313,20 +352,6 @@ public class LightShowManager implements LightShowManagerService, LightingManage
                 return response;
             }
         });
-    }
-
-    private void refreshFollowedTitle(String title) {
-        if (!Objects.equals(title, followedTitle)) {
-            followedTitle = title;
-            lighting.broadcastLights();
-        }
-    }
-
-    private String titleOfPlayback() {
-        PlaybackTracker.Playback playback = show == null ? null
-                : playbackTracker.current(startedBy, System.currentTimeMillis());
-        MediaFile media = playback == null ? null : mediaDatabase.getMediaFile(playback.mediaId());
-        return media == null ? null : media.getTitle();
     }
 
     private LightScene sceneFrom(int id, String name, List<LightColor> colors, Double secondsPerColor,

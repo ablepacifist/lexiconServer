@@ -33,14 +33,17 @@ public class LightShowController {
     public record SceneRequest(String name, List<LightColor> colors, Double secondsPerColor) {
     }
 
-    public record ShowRequest(LightShowMode mode, Integer sceneId, String groupName, Integer brightness,
-                              Double secondsPerColor, Integer timingMillis) {
+    /** @param deviceName only from a device that asks the lights to sync to itself */
+    public record ShowRequest(LightShowMode mode, Integer sceneId, String deviceId, String deviceName,
+                              String groupName, Integer brightness, Double secondsPerColor, Integer timingMillis) {
         LightShowSettings toSettings() {
-            return new LightShowSettings(mode, sceneId, groupName, brightness, secondsPerColor, timingMillis);
+            return new LightShowSettings(
+                    mode, sceneId, deviceId, groupName, brightness, secondsPerColor, timingMillis);
         }
     }
 
-    public record PlaybackRequest(String device, int mediaId, double positionSeconds, boolean playing) {
+    public record PlaybackRequest(String deviceId, String deviceName, int mediaId, double positionSeconds,
+                                  boolean playing) {
     }
 
     @PostMapping("/scenes")
@@ -68,7 +71,8 @@ public class LightShowController {
 
     @PutMapping("/show")
     public ResponseEntity<Map<String, Object>> startShow(@RequestBody ShowRequest request) {
-        return respondToPlayer(playerId -> lightShowManager.startShow(playerId, request.toSettings()));
+        return respondToPlayer(playerId -> lightShowManager.startShow(
+                playerId, request.toSettings(), request.deviceName()));
     }
 
     @DeleteMapping("/show")
@@ -78,7 +82,7 @@ public class LightShowController {
 
     @PostMapping("/playback")
     public ResponseEntity<Map<String, Object>> reportPlayback(@RequestBody PlaybackRequest request) {
-        return respondToPlayer(playerId -> lightShowManager.reportPlayback(playerId, request.device(),
-                request.mediaId(), request.positionSeconds(), request.playing()));
+        return respondToPlayer(playerId -> lightShowManager.reportPlayback(playerId, request.deviceId(),
+                request.deviceName(), request.mediaId(), request.positionSeconds(), request.playing()));
     }
 }

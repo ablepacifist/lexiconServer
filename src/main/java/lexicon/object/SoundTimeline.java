@@ -24,6 +24,10 @@ public record SoundTimeline(float[] bass, float[] upper, int[] beats) {
         return beats.length == 0 ? 0 : beats[Math.min(frameAt(millis), beats.length - 1)];
     }
 
+    public boolean isOverAt(long millis) {
+        return frameAt(millis) >= beats.length;
+    }
+
     private static int frameAt(long millis) {
         return (int) Math.max(0, millis * FRAMES_PER_SECOND / 1000);
     }
